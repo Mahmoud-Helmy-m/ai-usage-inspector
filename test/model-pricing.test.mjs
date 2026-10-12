@@ -41,8 +41,13 @@ function cache(t, data = DATA) {
   t.after(() => { if (old) fs.writeFileSync(file, old); else fs.rmSync(file, { force: true }); });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ rates: remote.parseModelsDev(data), fetchedAt: Date.now() }));
+  // The rates are memoised on the file's mtime and size. Two caches of the same size written in
+  // one clock tick ("codestral" then "magistral") read as unchanged, so each write gets its own time.
+  const at = new Date(Date.now() + ++cacheWrites * 1000);
+  fs.utimesSync(file, at, at);
   return file;
 }
+let cacheWrites = 0;
 const FAST_PAGE = `
 ### Model pricing
 | Claude Opus 5.5 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok | $20 / MTok |
@@ -116,11 +121,11 @@ test("supersedes 5 replaces stored standard-priced fast usage and preserves stan
   assert.equal(readRows(file)[0].cost.total, 8);
 });
 
-test("epoch 9 requests Claude only when upgrading from epoch 8", async (t) => {
+test("epochs 9 and 10 request Claude only when upgrading from epoch 8", async (t) => {
   const file = path.join(temp(t), "scan.json");
   fs.writeFileSync(file, JSON.stringify({ installedRepairEpoch: 8, providers: {} }));
   await recordInstall({ file, upgrading: true, providerIds: ["claude", "codex", "cursor"] });
-  assert.equal(repairDue("claude", { file }), 9);
+  assert.equal(repairDue("claude", { file }), 10);
   assert.equal(repairDue("codex", { file }), null); assert.equal(repairDue("cursor", { file }), null);
 });
 

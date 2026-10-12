@@ -39,7 +39,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 41: the models.dev sidecar allows 30 seconds for its ~5 MB body.
 // 42: the server refuses other hosts, and changes or exports without the dashboard header.
 // 43: a "synced" live event ends the refresh label; the detail panel shows the endpoint.
-export const VIEWER_VERSION = "43";
+// 44: turns are labelled by what started them (task, subagent, another session); "started by" filter.
+export const VIEWER_VERSION = "44";
 
 // A project gets viewer/ and nothing else — no src/ tree beside it — so the
 // modules the bundled dashboard imports are copied in next to it, under the
@@ -49,6 +50,7 @@ export const VIEWER_VERSION = "43";
 export const VIEWER_SIDECARS = [
   ["lib/config.mjs", "config.mjs"],
   ["lib/store.mjs", "store.mjs"],
+  ["lib/trigger.mjs", "trigger.mjs"],
   ["lib/vendors/modelsdev/remote-pricing.mjs", "remote-pricing-modelsdev.mjs"],
   ["lib/vendors/zai/remote-pricing.mjs", "remote-pricing-zai.mjs"],
   ["providers/claude/remote-pricing.mjs", "remote-pricing.mjs"],

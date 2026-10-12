@@ -6,7 +6,7 @@
 
 ![Node](https://img.shields.io/badge/Node-%3E%3D18-339933?logo=node.js&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-success)
-![Tests](https://img.shields.io/badge/tests-626-success)
+![Tests](https://img.shields.io/badge/tests-635-success)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 </div>
@@ -396,10 +396,11 @@ windows and retry bounds these paths run under.
   current models; the dashboard refreshes them, so a brand-new model is usually only
   estimated until that first refresh. OpenCode and the VS Code agents report exact tokens
   and cost themselves, so their rows are never estimated.
-- **Auto-continued turns are not prompts.** When a session runs out of context it is compacted, and
-  the continuation is written as if the user had typed it. Those turns are marked `⟳` and counted
-  separately from prompts — the work they did is real and its cost is included, but nobody asked for
-  it in those words.
+- **Turns nobody typed are not prompts.** Claude Code also starts a turn when a session is
+  compacted (marked `⟳`), when a background task finishes, stops or fails (`⚙`), when a subagent
+  reports back (`↩`), and when another session sends a message (`⇄`, with that session's name).
+  Each keeps its own row and its cost, which was really spent, but is counted apart from prompts,
+  shown by a short line instead of its markup, and can be picked out with the **started by** filter.
 - **`effort` is Claude-specific**, and read from settings when a hook captures the turn; a later
   sync keeps what the hook recorded. Other agents leave it blank unless they expose it.
 - **Codex agent threads keep the history they inherit.** Codex copies part of a parent thread into

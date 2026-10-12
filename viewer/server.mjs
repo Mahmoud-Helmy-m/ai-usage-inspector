@@ -95,6 +95,15 @@ try {
   STORE = await import("../src/lib/store.mjs");
 }
 
+// Labels rows stored before turns were labelled by what started them. Optional: an older
+// bundle without it shows rows as stored.
+let TRIGGER = null;
+try {
+  TRIGGER = await import("./trigger.mjs");
+} catch {
+  try { TRIGGER = await import("../src/lib/trigger.mjs"); } catch {}
+}
+
 // Same bundle-or-repo dance for the per-provider pricing refreshers. On a fresh
 // install a module may not be bundled yet; degrade silently if so.
 async function loadPricing(bundle, repo) {
@@ -198,7 +207,9 @@ function loadEvents() {
       if (!s) continue;
       try {
         const event = JSON.parse(s);
-        if (!tombstones.has(STORE.tombstoneKey(event))) events.push(event);
+        // A task notification stored as a typed prompt, its transcript since deleted, is
+        // labelled here the way a fresh read labels it.
+        if (!tombstones.has(STORE.tombstoneKey(event))) events.push(TRIGGER ? TRIGGER.labelStoredRow(event) : event);
       } catch {}
     }
   }
@@ -208,8 +219,10 @@ function loadEvents() {
 
 function toListItem(e) {
   const { prompt, response, ...rest } = e;
+  const label = TRIGGER && TRIGGER.promptLabel ? TRIGGER.promptLabel(e) : null;
   return {
     ...rest,
+    ...(label ? { promptLabel: label } : {}),
     promptPreview: (prompt || "").slice(0, 280),
     responsePreview: (response || "").slice(0, 280),
   };

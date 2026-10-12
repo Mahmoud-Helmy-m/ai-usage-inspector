@@ -1,0 +1,157 @@
+import "../test-support/isolate.mjs";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { buildTurns } from "../src/providers/claude/transcript.mjs";
+import { entryTrigger, labelStoredRow, promptLabel, taskStatus } from "../src/lib/trigger.mjs";
+
+// Claude Code writes a background task's notification as a plain user entry, and another
+// agent's or session's message as a hidden one. The first was stored as a typed prompt (582 of
+// 3,147 turns on one machine); after the second, its work was folded into the prompt before.
+
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-usage-trigger-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+function writeJsonl(file, records) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+}
+const usage = (input, output) => ({ input_tokens: input, output_tokens: output, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+const user = (ts, text, extra = {}) => ({ type: "user", uuid: `u-${ts}`, sessionId: "sess-1", cwd: "K:\\repo", timestamp: ts, message: { content: text }, ...extra });
+const asst = (ts, id, blocks = [{ type: "text", text: "ok" }], u = usage(100, 10)) => ({ type: "assistant", timestamp: ts, message: { id, model: "claude-sonnet-4-5", content: blocks, usage: u } });
+
+const TASK = (status) => `<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<output-file>C:\\tmp\\b1.output</output-file>\n<status>${status}</status>\n<summary>Background command "Run tests" ${status}</summary>\n</task-notification>`;
+// Shapes as Claude Code 2.1.295 wrote them on 2026-10-12.
+const handback = (ts, from) => user(ts, `Another Claude session sent a message:\n<agent-message from="${from}">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  README.txt\n</agent-message>`, {
+  isMeta: true, turnOrigin: "peer", promptSource: "system",
+  origin: { kind: "peer", from, senderTaskId: from, name: "general-purpose", body: "…", handback: true },
+});
+const fromSession = (ts) => user(ts, `Another Claude session sent a message:\n<cross-session-message from="uds:\\\\.\\pipe\\LOCAL\\cc-msg-1" from-session="local_ed8e" from-name="Yes">\ndone: README.txt\n</cross-session-message>`, {
+  isMeta: true, turnOrigin: "peer", promptSource: "system",
+  origin: { kind: "peer", from: "uds:\\\\.\\pipe\\LOCAL\\cc-msg-1", msg_id: "m1", name: "Yes", fromSession: "local_ed8e", hopChain: ["h"], fromMode: "prompting", body: "done: README.txt" },
+});
+
+function transcript(t, entries, subagents = {}) {
+  const dir = temp(t);
+  const file = path.join(dir, "sess-1.jsonl");
+  writeJsonl(file, entries);
+  for (const [name, records] of Object.entries(subagents)) writeJsonl(path.join(dir, "sess-1", "subagents", name), records);
+  return file;
+}
+const total = (turns) => turns.reduce((a, r) => a + r.cost.total, 0);
+
+test("entries are classified by origin, by turnOrigin, and by text when older versions wrote neither", () => {
+  assert.equal(entryTrigger(user("t", "hello", { origin: { kind: "human" } })), null);
+  assert.equal(entryTrigger(user("t", "hello")), null, "no origin at all: typed");
+  for (const extra of [{ origin: { kind: "task-notification" } }, { turnOrigin: "task_notification" }, {}]) {
+    assert.deepEqual(entryTrigger(user("t", TASK("failed"), extra)), { kind: "task", status: "failed" }, JSON.stringify(extra));
+  }
+  assert.deepEqual(entryTrigger(handback("t", "a8a2316997a218297")), { kind: "peer", via: "subagent", from: "a8a2316997a218297", name: "general-purpose" });
+  assert.deepEqual(entryTrigger(fromSession("t")), { kind: "peer", via: "session", from: "local_ed8e", name: "Yes" });
+  // A named teammate's hand-back: only the flag says it came from inside this session.
+  const teammate = handback("t", "worker");
+  assert.equal(entryTrigger(teammate).via, "subagent");
+  // Without a flag or a session, an agent-shaped id is a subagent; a session id always wins.
+  const bare = { ...teammate, origin: { kind: "peer", from: "a8a2316997a218297" } };
+  assert.equal(entryTrigger(bare).via, "subagent");
+  assert.equal(entryTrigger({ ...bare, origin: { ...bare.origin, fromSession: "local_1" } }).via, "session");
+  assert.deepEqual(entryTrigger(user("t", "x", { origin: { kind: "voice" } })), { kind: "voice" }, "an unknown origin is kept as written");
+  for (const s of ["completed", "stopped", "failed", "killed"]) assert.equal(taskStatus(TASK(s)), s);
+  assert.equal(taskStatus("<task-notification>no status</task-notification>"), null);
+});
+
+test("a task notification opens a labelled turn that is not counted as a prompt", (t) => {
+  const file = transcript(t, [
+    user("2026-10-12T10:00:00.000Z", "run the tests in the background", { origin: { kind: "human" } }),
+    asst("2026-10-12T10:00:01.000Z", "m1"),
+    user("2026-10-12T10:05:00.000Z", TASK("completed"), { origin: { kind: "task-notification" }, turnOrigin: "task_notification", promptSource: "system" }),
+    asst("2026-10-12T10:05:01.000Z", "m2"),
+  ]);
+  const [typed, task] = buildTurns(file);
+  assert.equal(typed.synthetic, undefined);
+  assert.equal(typed.trigger, undefined);
+  assert.equal(task.synthetic, "task");
+  assert.deepEqual(task.trigger, { kind: "task", status: "completed" });
+  assert.equal(task.prompt, TASK("completed"), "the stored text stays as written");
+  assert.equal(promptLabel(task), 'task completed: Background command "Run tests" completed');
+});
+
+test("a subagent's hand-back opens its own turn; the work after it leaves the prompt before, and no cost moves anywhere else", (t) => {
+  const entries = [
+    user("2026-10-12T10:00:00.000Z", "look into it", { origin: { kind: "human" } }),
+    asst("2026-10-12T10:00:01.000Z", "m1"),
+    handback("2026-10-12T11:00:00.000Z", "a8a2316997a218297"),
+    asst("2026-10-12T11:00:02.000Z", "m2", undefined, usage(5000, 500)),
+  ];
+  const turns = buildTurns(transcript(t, entries));
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].usage.input, 100, "the typed prompt keeps only its own work");
+  assert.equal(turns[1].synthetic, "peer");
+  assert.deepEqual(turns[1].trigger, { kind: "peer", via: "subagent", from: "a8a2316997a218297", name: "general-purpose" });
+  assert.equal(turns[1].usage.input, 5000);
+  assert.equal(turns[1].durationMs, 2000, "timed from the hand-back, not from the prompt an hour before");
+  assert.equal(promptLabel(turns[1]), "README.txt");
+  // The same messages, folded into one turn as before, cost the same in total.
+  const folded = buildTurns(transcript(t, entries.map((e) => (e.isMeta ? { ...e, origin: undefined, turnOrigin: undefined } : e))));
+  assert.equal(folded.length, 1);
+  assert.ok(Math.abs(total(folded) - total(turns)) < 1e-12);
+});
+
+test("another session's message opens a turn, and the subagent it asked for is counted on that turn", (t) => {
+  const launch = "toolu_014GkQWD2LSaccoudUuCi5xp";
+  const file = transcript(t, [
+    user("2026-10-12T15:00:00.000Z", "yes", { origin: { kind: "human" } }),
+    asst("2026-10-12T15:00:01.000Z", "m1"),
+    fromSession("2026-10-12T15:16:00.000Z"),
+    asst("2026-10-12T15:16:01.000Z", "m2", [{ type: "tool_use", id: launch, name: "Agent", input: { description: "List folder files" } }]),
+    { type: "user", timestamp: "2026-10-12T15:17:12.000Z", message: { content: [{ type: "tool_result", tool_use_id: launch, content: "README.txt" }] } },
+    asst("2026-10-12T15:17:13.000Z", "m3"),
+  ], {
+    "agent-a8a2316997a218297.jsonl": [
+      { type: "user", isSidechain: true, agentId: "a8a2316997a218297", timestamp: "2026-10-12T15:16:02.000Z", message: { content: "List the files" } },
+      { ...asst("2026-10-12T15:16:05.000Z", "s1", undefined, usage(2000, 50)), isSidechain: true, agentId: "a8a2316997a218297" },
+    ],
+  });
+  fs.writeFileSync(path.join(path.dirname(file), "sess-1", "subagents", "agent-a8a2316997a218297.meta.json"),
+    JSON.stringify({ agentType: "general-purpose", description: "List folder files", toolUseId: launch }));
+  const [typed, peer] = buildTurns(file);
+  assert.equal(typed.subagents, undefined);
+  assert.equal(peer.synthetic, "peer");
+  assert.deepEqual(peer.trigger, { kind: "peer", via: "session", from: "local_ed8e", name: "Yes" });
+  assert.equal(peer.subagents.length, 1, "the subagent belongs to the turn that launched it");
+  assert.equal(peer.usage.input, 100 + 100 + 2000, "its tokens roll into that turn once");
+  assert.equal(promptLabel(peer), "done: README.txt");
+});
+
+test("other hidden entries still never open a turn, and an unknown origin is recorded but counted as typed", (t) => {
+  const file = transcript(t, [
+    user("2026-10-12T10:00:00.000Z", "hello"),
+    user("2026-10-12T10:00:00.500Z", "<command-name>/clear</command-name>", { isMeta: true }),
+    asst("2026-10-12T10:00:01.000Z", "m1"),
+    user("2026-10-12T10:01:00.000Z", "spoken", { origin: { kind: "voice" } }),
+    asst("2026-10-12T10:01:01.000Z", "m2"),
+  ]);
+  const turns = buildTurns(file);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[1].synthetic, undefined);
+  assert.deepEqual(turns[1].trigger, { kind: "voice" });
+});
+
+test("a stored row whose transcript is gone is labelled from its text; anything else is returned untouched", () => {
+  const old = { provider: "claude", id: "x", prompt: TASK("stopped") };
+  assert.deepEqual(labelStoredRow(old), { ...old, synthetic: "task", trigger: { kind: "task", status: "stopped" } });
+  for (const row of [{ provider: "claude", prompt: "typed" }, { provider: "codex", prompt: TASK("completed") }, { ...old, synthetic: "compact-summary" }]) {
+    assert.equal(labelStoredRow(row), row);
+  }
+});
+
+test("each dashboard bundle carries the labeller, and stored Claude rows are read again once", async () => {
+  const { VIEWER_SIDECARS } = await import("../src/lib/ingest.mjs");
+  assert.ok(VIEWER_SIDECARS.some(([from, to]) => from === "lib/trigger.mjs" && to === "trigger.mjs"));
+  const { REPAIR_EPOCH } = await import("../src/lib/scan-state.mjs");
+  assert.ok(REPAIR_EPOCH >= 10);
+});

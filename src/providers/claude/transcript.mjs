@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { settingsEvidence } from "../../lib/hook-pricing.mjs";
 import { costOf, contextMax, modelInfo, zeroCost, addCost } from "./pricing.mjs";
 import { subagentsDir } from "../../lib/paths.mjs";
+import { entryTrigger, opensHiddenTurn } from "../../lib/trigger.mjs";
 
 function readJsonl(file, strict = false) {
   let text;
@@ -79,10 +80,12 @@ export function transcriptSnapshot(transcriptPath) {
   return { stamp: hash.digest("hex"), mtimeMs };
 }
 
-// Is this entry a genuine human prompt on the main thread?
-function isHumanPrompt(e) {
+// Does this entry open a turn on the main thread? A typed prompt, a task notification, or a
+// message from another agent or session — that last one written hidden, but the work after it
+// answers it, not the prompt before.
+function opensTurn(e) {
   if (!e || e.type !== "user" || e.isSidechain === true) return false;
-  if (e.isMeta) return false;
+  if (e.isMeta && !opensHiddenTurn(e)) return false;
   if (e.toolUseResult !== undefined) return false; // tool result, not a prompt
   const c = e.message && e.message.content;
   if (typeof c === "string") return true;
@@ -408,8 +411,8 @@ function runRecord(run, seen, messages, endpoint) {
 const countRuns = (runs) => runs.reduce((n, r) => n + 1 + countRuns(r.subagents), 0);
 
 /**
- * Parse a transcript into an array of turn records (one per human prompt).
- * Returns [] if the file can't be read or has no human prompts.
+ * Parse a transcript into an array of turn records: one per typed prompt, task notification
+ * or message from another agent (see opensTurn). Returns [] if the file can't be read or has none.
  */
 export function buildTurns(transcriptPath, opts = {}) {
   const entries = readJsonl(transcriptPath);
@@ -418,7 +421,7 @@ export function buildTurns(transcriptPath, opts = {}) {
   const assistants = collectAssistants(entries);
   const assistantById = new Map(assistants.map((a) => [a.id, a]));
 
-  // Walk entries in order, segmenting at human prompts and attaching each
+  // Walk entries in order, segmenting where a turn opens and attaching each
   // unique assistant message to the open turn.
   const turns = [];
   let cur = null;
@@ -440,7 +443,7 @@ export function buildTurns(transcriptPath, opts = {}) {
       names.set(e.sessionId || fileSession, e.customTitle.trim() || null);
     } else if (e && e.type === "ai-title" && typeof e.aiTitle === "string") {
       titles.set(e.sessionId || fileSession, e.aiTitle.trim() || null);
-    } else if (isHumanPrompt(e)) {
+    } else if (opensTurn(e)) {
       if (e.uuid && opened.has(e.uuid)) continue;
       if (e.uuid) opened.add(e.uuid);
       cur = {
@@ -529,6 +532,7 @@ function finalizeTurn(t, opts, session) {
   const { toolCalls, thinking } = countBlocks(main);
   const skills = collectSkills(main);
   const prompt = promptText(e);
+  const trigger = e.isCompactSummary ? null : entryTrigger(e);
   const response = responseText(main);
   const startTs = e.timestamp;
   const endTs = (last && last.ts) || startTs;
@@ -554,7 +558,11 @@ function finalizeTurn(t, opts, session) {
     // opens a real turn — the work that follows has to hang off something — so
     // keep the segment and mark it, rather than folding its usage into whatever
     // the human happened to type before the compaction.
-    synthetic: e.isCompactSummary ? "compact-summary" : undefined,
+    // Nor did anyone type a task notification or another agent's message: the turn is kept and
+    // labelled, so prompt counts hold only what a person typed.
+    // An origin this version does not know is recorded but still counted as typed.
+    synthetic: e.isCompactSummary ? "compact-summary" : trigger && (trigger.kind === "task" || trigger.kind === "peer") ? trigger.kind : undefined,
+    ...(trigger ? { trigger } : {}),
     // Copied into this transcript by a branch or fork; the store keeps it with the
     // session it came from when that session is stored too.
     ...(session.copiedBefore !== null && Date.parse(startTs) < session.copiedBefore ? { copied: true } : {}),

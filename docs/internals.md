@@ -915,6 +915,33 @@ interface. A later ordinary scan uses the new prices; estimated token counts rem
 Finding the stores reads only the head of each transcript for the folder its first turn names —
 the rule `storeTurns` places rows by — or, pooled, every file in `AI_USAGE_DIR`.
 
+### Turns nobody typed
+
+Claude Code marks each user entry with `origin.kind` (from about 2.1.29x also `turnOrigin` and
+`promptSource`). `src/lib/trigger.mjs` reads it:
+
+| Entry | Written as | Turn |
+|---|---|---|
+| Typed prompt | `human`, or no origin (older versions) | typed |
+| Background task finished / stopped / failed | `task-notification`, visible; text starts `<task-notification>` in every version | `synthetic: "task"`, `trigger: { kind, status }` |
+| Subagent or teammate reporting back | `peer`, **hidden** (`isMeta`), `handback: true`, agent id in `from` | `synthetic: "peer"`, `trigger.via: "subagent"` |
+| Another session's message | `peer`, hidden, `fromSession: "local_<id>"`, its title in `name` | `synthetic: "peer"`, `trigger.via: "session"` |
+| Any other origin | as written | counted as typed, `trigger: { kind }` kept |
+
+Before 2.12.0 a notification was a typed prompt (582 of 3,147 Claude turns, $985, on the machine
+this was found on), and the work after a hidden `peer` message was folded into the prompt before
+it, however much later it came. A hidden `peer` entry now opens its own turn; no other hidden entry
+does. A hand-back that arrives while the agent is still working is written as an `attachment`, not
+a user entry, and stays part of that turn. The subagent another session asks for is an ordinary
+run: its sidecar names the Agent call, so it belongs to the turn that made it.
+
+No cost moves: the same messages are only split at one more point (on that machine, every Claude
+transcript re-read gave the same total to the micro-dollar). Repair epoch 10 re-reads Claude. A
+row whose transcript is gone is labelled when the dashboard loads it (`labelStoredRow`, by its
+`<task-notification>` text; a copy of `trigger.mjs` rides beside each viewer bundle), and the
+list carries `promptLabel` — "task completed: <summary>", or the message's first line — for the
+prompt column. The stored text is unchanged, so search still finds it.
+
 ### Messages no model produced
 
 Claude Code closes a turn that hit an API error, or was interrupted, with an assistant message

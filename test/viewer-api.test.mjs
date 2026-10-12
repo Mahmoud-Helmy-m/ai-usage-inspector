@@ -1433,3 +1433,27 @@ test("the page clears \"syncing…\" when the sync ends, not on the first data c
   assert.match(app, /es\.addEventListener\("synced", \(\) => \{ if \(syncing\) showSyncing\(false\); liveRefresh\(\); \}\);/);
   assert.match(fs.readFileSync(SERVER, "utf8"), /clients\.send\("synced"\)/);
 });
+
+// A task notification stored as a typed prompt before 2.12.0, its transcript since deleted, is
+// labelled when the dashboard reads it, and shown by its summary rather than its markup.
+test("an old task-notification row is labelled on read, with a readable prompt line", async () => {
+  const prompt = "<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command \"npm test\" failed</summary>\n</task-notification>";
+  fs.appendFileSync(path.join(dir, "p.ndjson"), JSON.stringify({ provider: "claude", sessionId: "s7", id: "s7:0", ts: "2026-08-09T10:00:00.000Z", prompt, model: "claude-sonnet-4-5", usage: { input: 1, output: 1 }, cost: { total: 0.5, source: "priced" } }) + "\n");
+  const row = (await request(port, "/api/events")).json.find((e) => e.id === "s7:0");
+  assert.equal(row.synthetic, "task");
+  assert.deepEqual(row.trigger, { kind: "task", status: "failed" });
+  assert.equal(row.promptLabel, 'task failed: Background command "npm test" failed');
+  assert.equal((await request(port, "/api/event/s7%3A0?provider=claude&session=s7")).json.synthetic, "task", "the detail view too");
+});
+
+test("the dashboard labels turns nobody typed and can filter by who started them", () => {
+  const app = fs.readFileSync(path.join(path.dirname(SERVER), "public", "app.js"), "utf8");
+  const html = fs.readFileSync(path.join(path.dirname(SERVER), "public", "index.html"), "utf8");
+  assert.match(html, /<select id="f-started"><\/select>/);
+  assert.match(app, /if \(f\.started && startedBy\(e\) !== f\.started\) return false;/);
+  assert.match(app, /"#f-started": "started"/);
+  assert.match(app, /e\.promptLabel \? `<span class="muted">\$\{esc\(e\.promptLabel\)\}<\/span>` : esc\(e\.promptPreview\)/);
+  assert.match(app, /const auto = startedChip\(e\);/);
+  // Prompt counts hold only typed prompts; every per-prompt tally keys on `synthetic`.
+  assert.equal((app.match(/if \(!e\.synthetic\) \w+\.prompts(\+\+| \+= 1)/g) || []).length, 2);
+});

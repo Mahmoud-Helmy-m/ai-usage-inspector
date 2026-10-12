@@ -15,7 +15,7 @@ const state = {
   all: [],
   view: [],
   sort: { key: "ts", dir: -1 },
-  filters: { search: "", provider: "", platform: "", workspace: "", model: "", vendor: "", mode: "", effort: "", since: "", until: "", ctx: 0 },
+  filters: { search: "", provider: "", platform: "", workspace: "", model: "", vendor: "", mode: "", started: "", effort: "", since: "", until: "", ctx: 0 },
   zoom: null,                     // {from,to} day keys the time charts are showing;
                                   // a view of the same data, not a filter on it
   chartView: { axis: "calendar", grain: "auto", hidden: [] },
@@ -242,6 +242,7 @@ function reflect() {
   $("#f-model").value = f.model || "";
   $("#f-vendor").value = f.vendor || "";
   $("#f-mode").value = f.mode || "";
+  $("#f-started").value = f.started || "";
   $("#f-effort").value = f.effort || "";
   $("#f-since").value = f.since || "";
   $("#f-until").value = f.until || "";
@@ -307,6 +308,9 @@ function buildFilterOptions() {
   fillSelect("#f-model", uniq("model"), "models");
   fillSelect("#f-vendor", uniq("vendor"), "vendors");
   fillSelect("#f-mode", uniq("permissionMode"), "modes");
+  const started = new Set(state.all.map(startedBy));
+  $("#f-started").innerHTML = `<option value="">anyone</option>` + Object.keys(STARTED).filter((k) => started.has(k))
+    .map((k) => `<option value="${esc(k)}">${esc(STARTED[k])}</option>`).join("");
   fillSelect("#f-effort", [...new Set(state.all.map((e) => e.effortLevel).filter(Boolean))].sort(), "efforts");
 }
 
@@ -321,6 +325,7 @@ function apply() {
     if (f.model && e.model !== f.model) return false;
     if (has("meta") && f.vendor && e.vendor !== f.vendor) return false;
     if (f.mode && e.permissionMode !== f.mode) return false;
+    if (f.started && startedBy(e) !== f.started) return false;
     if (f.effort && e.effortLevel !== f.effort) return false;
     if (f.since && dayKey(e.ts) < f.since) return false;
     if (f.until && dayKey(e.ts) > f.until) return false;
@@ -347,6 +352,33 @@ function apply() {
   const del = $("#f-del");
   if (del) { del.textContent = `delete shown (${state.view.length})`; del.disabled = state.view.length === 0; }
   persist();
+}
+
+// ---------- who started a turn ----------
+// A turn nobody typed is kept and labelled (`synthetic`): a compaction summary, a background
+// task's notification, or a message from a subagent or another session. Prompt counts hold
+// only what a person typed; cost still counts everything, since it was really spent.
+const STARTED = { you: "you", task: "background task", subagent: "subagent hand-back", session: "another session", compaction: "compaction" };
+function startedBy(e) {
+  if (!e.synthetic) return "you";
+  if (e.synthetic === "compact-summary") return "compaction";
+  if (e.synthetic === "task") return "task";
+  if (e.synthetic === "peer") return e.trigger && e.trigger.via === "session" ? "session" : "subagent";
+  return "you";
+}
+const STARTED_CHIP = {
+  compaction: ["⟳", "Auto-continued after a context compaction"],
+  task: ["⚙", "Started by a background task's notification"],
+  subagent: ["↩", "Started by a subagent reporting back"],
+  session: ["⇄", "Started by a message from another session"],
+};
+function startedChip(e) {
+  const kind = startedBy(e);
+  const chip = STARTED_CHIP[kind];
+  if (!chip) return "";
+  const detail = kind === "task" && e.trigger && e.trigger.status ? ` (${e.trigger.status})`
+    : kind === "session" && e.trigger && e.trigger.name ? ` (${e.trigger.name})` : "";
+  return `<span class="skill-chip" title="${esc(chip[1] + detail)} — not a prompt anyone typed">${chip[0]}</span> `;
 }
 
 // ---------- stats ----------
@@ -378,9 +410,8 @@ function renderStats() {
   // Cards for disabled field-groups are omitted.
   const cards = [];
   if (has("tokens")) cards.push({ label: "tokens · total", val: fmtTok(ttot), sub: `${fmtTok(tin)} in · ${fmtTok(tout)} out`, cls: "accent" });
-  const promptSub = synthetic
-    ? `${subs} subagent calls · ${fmtInt(synthetic)} auto-continued`
-    : `${subs} subagent calls`;
+  const byStart = tally(v.filter((e) => e.synthetic), startedBy, () => 1);
+  const promptSub = [`${subs} subagent calls`, ...Object.entries(byStart).map(([k, n]) => `${fmtInt(n)} ${k === "compaction" ? "auto-continued" : "by " + STARTED[k]}`)].join(" · ");
   cards.push({ label: "prompts", val: fmtInt(prompts), sub: promptSub, cls: "" });
   if (has("context")) cards.push({ label: "avg context", val: avgCtx == null ? "—" : avgCtx.toFixed(1) + "<small>%</small>", sub: "of window filled", cls: "amber", bar: avgCtx });
   if (has("timing")) cards.push({ label: "active time", val: fmtDur(dur), sub: "summed turn duration", cls: "" });
@@ -1342,9 +1373,7 @@ function runBadges(run) {
 function rowHtml(e, depth = 0, children = false) {
   const chip = has("skills") && e.skills && e.skills.length
     ? `<span class="skill-chip" title="skills: ${esc(e.skills.join(", "))}">▸ ${e.skills.length}</span> ` : "";
-  const auto = e.synthetic
-    ? `<span class="skill-chip" title="Auto-continued after a context compaction — not a prompt anyone typed">⟳</span> `
-    : "";
+  const auto = startedChip(e);
   const prov = e.provider || "claude";
   const runs = has("subagents") ? allRuns(e) : [];
   const toggle = runs.length || children ? expander(turnTreeKey(e), "Agents for turn " + e.id) : '<span class="tree-spacer"></span>';
@@ -1359,7 +1388,7 @@ function rowHtml(e, depth = 0, children = false) {
     <td class="num col-out">${valueHtml(e.usage?.output, fmtTok)}</td>
     <td class="num col-context">${contextObserved(e) ? ctxBar(e.contextFillPct) : '<span class="muted" title="Context window unknown">—</span>'}</td>
     <td class="num cost-cell col-cost">${COST_ESTIMATED(e) ? `<span class="est-mark" title="${esc(estReason(e))}">≈</span>` : ""}${valueHtml(e.cost?.total, fmtUsd)}</td>
-    <td class="prompt-cell col-prompt">${!state.group && e.parentSessionId ? '<span class="tag">↳ agent</span> ' : ""}${agents}${auto}${chip}${esc(e.promptPreview)}</td>
+    <td class="prompt-cell col-prompt">${!state.group && e.parentSessionId ? '<span class="tag">↳ agent</span> ' : ""}${agents}${auto}${chip}${e.promptLabel ? `<span class="muted">${esc(e.promptLabel)}</span>` : esc(e.promptPreview)}</td>
   </tr>`;
 }
 
@@ -1569,6 +1598,11 @@ async function openDrawer(id, provider, session) {
   // Where the turn was answered (anthropic, local or remote): billing evidence, so shown whenever
   // recorded rather than with the meta group.
   if (e.endpoint) meta.push(`<span title="where this turn was answered">endpoint: ${esc(e.endpoint)}</span>`);
+  if (e.synthetic) {
+    const by = startedBy(e), t = e.trigger || {};
+    const more = [t.status, t.name, t.from].filter(Boolean).map(esc).join(" · ");
+    meta.push(`<span title="not a prompt anyone typed">started by: ${esc(STARTED[by])}${more ? " (" + more + ")" : ""}</span>`);
+  }
   if (e.effortLevel) meta.push(`<span>effort: ${esc(e.effortLevel)}</span>`);
   if (e.durationMs != null) meta.push(`<span>${fmtDur(e.durationMs)}</span>`);
   if (e.firstResponseMs != null) meta.push(`<span>1st reply ${fmtDur(e.firstResponseMs)}</span>`);
@@ -1702,12 +1736,12 @@ function initTheme() {
 // ---------- events ----------
 function bind() {
   $("#f-search").addEventListener("input", (e) => { state.filters.search = e.target.value; onSearchInput(); });
-  const map = { "#f-provider": "provider", "#f-platform": "platform", "#f-workspace": "workspace", "#f-model": "model", "#f-vendor": "vendor", "#f-mode": "mode", "#f-effort": "effort", "#f-since": "since", "#f-until": "until" };
+  const map = { "#f-provider": "provider", "#f-platform": "platform", "#f-workspace": "workspace", "#f-model": "model", "#f-vendor": "vendor", "#f-mode": "mode", "#f-started": "started", "#f-effort": "effort", "#f-since": "since", "#f-until": "until" };
   for (const [sel, key] of Object.entries(map)) $(sel).addEventListener("change", (e) => { state.filters[key] = e.target.value; apply(); });
   $("#f-ctx").addEventListener("input", (e) => { state.filters.ctx = +e.target.value; $("#f-ctx-v").textContent = e.target.value; apply(); });
   $("#f-group").addEventListener("change", (e) => { state.group = e.target.checked; renderTable(); persist(); });
   $("#f-clear").addEventListener("click", () => {
-    state.filters = { search: "", provider: "", platform: "", workspace: "", model: "", vendor: "", mode: "", effort: "", since: "", until: "", ctx: 0 };
+    state.filters = { search: "", provider: "", platform: "", workspace: "", model: "", vendor: "", mode: "", started: "", effort: "", since: "", until: "", ctx: 0 };
     state.zoom = null;
     document.querySelectorAll(".ctl select").forEach((s) => (s.value = ""));
     $("#f-search").value = ""; $("#f-since").value = ""; $("#f-until").value = ""; $("#f-ctx").value = 0; $("#f-ctx-v").textContent = "0";
