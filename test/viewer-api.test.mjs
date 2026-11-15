@@ -1457,3 +1457,22 @@ test("the dashboard labels turns nobody typed and can filter by who started them
   // Prompt counts hold only typed prompts; every per-prompt tally keys on `synthetic`.
   assert.equal((app.match(/if \(!e\.synthetic\) \w+\.prompts(\+\+| \+= 1)/g) || []).length, 2);
 });
+
+test("/api/models serves what Anthropic's models page says of each model, from the shared cache", async () => {
+  const file = path.join(os.homedir(), ".ai-usage-inspector", "pricing-claude.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const had = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  fs.writeFileSync(file, JSON.stringify({ windows: { "claude-fable-5-2": 1_000_000, "claude-opus-4-5": 200_000 },
+    facts: { "claude-fable-5-2": { window: 1_000_000, maxOutput: 128_000, cutoff: "Jun 2026" } } }));
+  try {
+    assert.deepEqual((await request(port, "/api/models")).json, {
+      "claude-fable-5-2": { window: 1_000_000, maxOutput: 128_000, cutoff: "Jun 2026" },
+      "claude-opus-4-5": { window: 200_000 },
+    });
+  } finally {
+    if (had) fs.writeFileSync(file, had); else fs.rmSync(file, { force: true });
+  }
+  const app = fs.readFileSync(path.join(path.dirname(SERVER), "public", "app.js"), "utf8");
+  assert.match(app, /const modelLine = modelFactsLine\(e\.model, facts\);/);
+  assert.match(app, /command: "command", interrupted: "interruption"/);
+});

@@ -356,14 +356,16 @@ function apply() {
 
 // ---------- who started a turn ----------
 // A turn nobody typed is kept and labelled (`synthetic`): a compaction summary, a background
-// task's notification, or a message from a subagent or another session. Prompt counts hold
+// task's notification, a message from a subagent or another session, a slash command that did
+// no model work or its output, or an interruption. Prompt counts hold
 // only what a person typed; cost still counts everything, since it was really spent.
-const STARTED = { you: "you", task: "background task", subagent: "subagent hand-back", session: "another session", compaction: "compaction" };
+const STARTED = { you: "you", task: "background task", subagent: "subagent hand-back", session: "another session", command: "command", interrupted: "interruption", compaction: "compaction" };
 function startedBy(e) {
   if (!e.synthetic) return "you";
   if (e.synthetic === "compact-summary") return "compaction";
   if (e.synthetic === "task") return "task";
   if (e.synthetic === "peer") return e.trigger && e.trigger.via === "session" ? "session" : "subagent";
+  if (e.synthetic === "command" || e.synthetic === "interrupted") return e.synthetic;
   return "you";
 }
 const STARTED_CHIP = {
@@ -371,6 +373,8 @@ const STARTED_CHIP = {
   task: ["⚙", "Started by a background task's notification"],
   subagent: ["↩", "Started by a subagent reporting back"],
   session: ["⇄", "Started by a message from another session"],
+  command: ["⌘", "A slash command or its output, with no model work"],
+  interrupted: ["⏹", "Written when the turn was stopped"],
 };
 function startedChip(e) {
   const kind = startedBy(e);
@@ -1581,6 +1585,21 @@ function subagentSection(e) {
   return `<section class="block"><div class="bh"><span>subagents</span><span>${esc(fmtInt(allRuns(e).length))} runs</span></div>
     <div class="main-thread"><b>main thread</b>${runMetrics(main, true)}</div>${cards(runsOf(e))}</section>`;
 }
+// What Anthropic's models page says of each Claude model, fetched once per page load.
+let modelFacts = null;
+async function loadModelFacts() {
+  if (!modelFacts) modelFacts = fetch("/api/models").then((r) => r.json()).catch(() => ({}));
+  return modelFacts;
+}
+function modelFactsLine(model, facts) {
+  const f = facts && facts[String(model || "").toLowerCase().replace(/-d{8}$/, "")];
+  if (!f) return "";
+  // As the page writes them: 1M, 128K.
+  const limit = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(2)}M` : `${+(n / 1e3).toFixed(1)}K`);
+  const parts = [f.window && `${limit(f.window)} window`, f.maxOutput && `${limit(f.maxOutput)} max output`,
+    f.cutoff && `knowledge to ${f.cutoff}`].filter(Boolean);
+  return parts.length ? `<span title="from Anthropic's models page">${esc(parts.join(" · "))}</span>` : "";
+}
 async function openDrawer(id, provider, session) {
   const drawer = $("#drawer");
   drawer.hidden = false;
@@ -1590,10 +1609,13 @@ async function openDrawer(id, provider, session) {
   const scope = provider == null ? "" : `?provider=${encodeURIComponent(provider)}&session=${encodeURIComponent(session || "")}`;
   try { e = await (await fetch("/api/event/" + encodeURIComponent(id) + scope)).json(); } catch { e = null; }
   if (!e || !e.id) { $("#drawer-panel").innerHTML = `<div class="muted mono" style="padding:40px">not found</div>`; return; }
+  const facts = await loadModelFacts();
   const u = e.usage || {}, c = e.cost || {}, k = e.counts || {};
   // meta spans (omit when the `meta`/`timing` group is stripped)
   const meta = [`<span>${fmtWhen(e.ts)}</span>`, `<span>${esc(e.model)}</span>`,
     `<span class="tag ${esc(e.permissionMode)}">${esc(e.permissionMode)}</span>`];
+  const modelLine = modelFactsLine(e.model, facts);
+  if (modelLine) meta.push(modelLine);
   if (has("meta") && e.vendor) meta.push(`<span>vendor: ${esc(e.vendor)}</span>`);
   // Where the turn was answered (anthropic, local or remote): billing evidence, so shown whenever
   // recorded rather than with the meta group.

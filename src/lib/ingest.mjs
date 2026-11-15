@@ -42,7 +42,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 44: turns are labelled by what started them (task, subagent, another session); "started by" filter.
 // 45: bundles carry the Claude page parser that reads fast, long-prompt and All-models windows.
 // 46: rows stored before rows named their vendor show it (anthropic for claude- models).
-export const VIEWER_VERSION = "46";
+// 47: slash commands with no model work, command output and interruptions labelled; model facts.
+export const VIEWER_VERSION = "47";
 
 // A project gets viewer/ and nothing else — no src/ tree beside it — so the
 // modules the bundled dashboard imports are copied in next to it, under the

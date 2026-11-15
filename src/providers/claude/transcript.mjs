@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { settingsEvidence } from "../../lib/hook-pricing.mjs";
 import { costOf, contextMax, modelInfo, zeroCost, addCost } from "./pricing.mjs";
 import { subagentsDir } from "../../lib/paths.mjs";
-import { entryTrigger, opensHiddenTurn } from "../../lib/trigger.mjs";
+import { entryTrigger, opensHiddenTurn, textTrigger, NOT_TYPED } from "../../lib/trigger.mjs";
 
 function readJsonl(file, strict = false) {
   let text;
@@ -532,7 +532,9 @@ function finalizeTurn(t, opts, session) {
   const { toolCalls, thinking } = countBlocks(main);
   const skills = collectSkills(main);
   const prompt = promptText(e);
-  const trigger = e.isCompactSummary ? null : entryTrigger(e);
+  // A slash command counts as typed only when the model did work for it.
+  const trigger = e.isCompactSummary ? null
+    : entryTrigger(e) || textTrigger(prompt, main.length > 0 || runMessages.length > 0);
   const response = responseText(main);
   const startTs = e.timestamp;
   const endTs = (last && last.ts) || startTs;
@@ -561,7 +563,7 @@ function finalizeTurn(t, opts, session) {
     // Nor did anyone type a task notification or another agent's message: the turn is kept and
     // labelled, so prompt counts hold only what a person typed.
     // An origin this version does not know is recorded but still counted as typed.
-    synthetic: e.isCompactSummary ? "compact-summary" : trigger && (trigger.kind === "task" || trigger.kind === "peer") ? trigger.kind : undefined,
+    synthetic: e.isCompactSummary ? "compact-summary" : trigger && NOT_TYPED.has(trigger.kind) ? trigger.kind : undefined,
     ...(trigger ? { trigger } : {}),
     // Copied into this transcript by a branch or fork; the store keeps it with the
     // session it came from when that session is stored too.

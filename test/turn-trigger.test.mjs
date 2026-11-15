@@ -165,3 +165,41 @@ test("a Claude row stored before rows named their vendor is given it on read, un
   assert.equal(both.vendor, "anthropic");
   assert.equal(both.synthetic, "task");
 });
+
+// Slash commands, a local command's output and an interruption are written as user entries.
+// 416 such rows on one machine were counted as typed prompts; 122 commands that set the model
+// to work stay prompts, shown as the command line instead of markup.
+const COMPACT = "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>";
+const SKILL = "<command-message>grill-me</command-message>\n<command-name>/grill-me</command-name>\n<command-args>plan a comparison app\nwith details</command-args>";
+
+test("a slash command with no model work, a command's output and an interruption are not prompts", (t) => {
+  const file = transcript(t, [
+    user("2026-10-12T10:00:00.000Z", COMPACT),
+    user("2026-10-12T10:00:01.000Z", "<local-command-stdout>Compacted </local-command-stdout>"),
+    user("2026-10-12T10:01:00.000Z", SKILL),
+    asst("2026-10-12T10:01:01.000Z", "m1"),
+    user("2026-10-12T10:02:00.000Z", "[Request interrupted by user for tool use]"),
+    asst("2026-10-12T10:02:01.000Z", "m2"),
+  ]);
+  const [compactCmd, output, skill, stopped] = buildTurns(file);
+  assert.equal(compactCmd.synthetic, "command");
+  assert.deepEqual(compactCmd.trigger, { kind: "command", name: "/compact" });
+  assert.equal(output.synthetic, "command");
+  assert.equal(promptLabel(output), "command output: Compacted");
+  assert.equal(skill.synthetic, undefined, "a command the model worked on is a request");
+  assert.equal(promptLabel(skill), "/grill-me plan a comparison app");
+  assert.equal(stopped.synthetic, "interrupted", "written by Claude Code, whatever followed");
+  assert.equal(promptLabel(stopped), "interrupted");
+});
+
+test("stored command and interruption rows are labelled on read by whether they did model work", () => {
+  const row = (prompt, apiCalls) => ({ provider: "claude", prompt, counts: { apiCalls } });
+  assert.equal(labelStoredRow(row(COMPACT, 0)).synthetic, "command");
+  assert.equal(labelStoredRow(row(SKILL, 3)).synthetic, undefined);
+  assert.equal(labelStoredRow({ ...row(SKILL, 0), subagents: [{ agentId: "a" }] }).synthetic, undefined, "a run is work too");
+  assert.equal(labelStoredRow(row("[Request interrupted by user]", 0)).synthetic, "interrupted");
+  assert.equal(labelStoredRow(row("<local-command-stdout>ok</local-command-stdout>", 2)).synthetic, "command");
+  assert.equal(labelStoredRow(row("please run /compact later", 0)).synthetic, undefined, "a prompt mentioning a command");
+  assert.equal(labelStoredRow(row("why is <command-name>/compact</command-name> in my log?", 0)).synthetic, undefined, "a prompt quoting the markup");
+  assert.equal(labelStoredRow(row("see [Request interrupted by user] above", 0)).synthetic, undefined);
+});

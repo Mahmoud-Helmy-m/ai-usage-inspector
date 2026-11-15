@@ -135,3 +135,11 @@ test("an estimates correction also re-measures stored context against windows le
   provider.repairStoredContext = async () => { throw new Error("locked"); };
   await assert.rejects(correctEstimatedCosts(provider, { transcripts: [] }), /locked/);
 });
+
+test("the models page also gives each model's max output, and the latest models' knowledge cutoff", async () => {
+  const { parseModelFacts } = await import("../src/providers/claude/remote-pricing.mjs");
+  const facts = parseModelFacts(MODELS);
+  assert.deepEqual(facts["claude-fable-5-2"], { window: 1_000_000, maxOutput: 128_000, cutoff: "Jun 2026" });
+  assert.deepEqual(facts["claude-mythos-5-2"], { window: 1_000_000, maxOutput: 128_000 }, "the All models table has no cutoff");
+  assert.deepEqual(facts["claude-opus-4-5"], { window: 200_000, maxOutput: 64_000 });
+});

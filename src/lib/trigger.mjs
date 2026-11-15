@@ -62,6 +62,43 @@ export function entryTrigger(e) {
   return null;
 }
 
+// Entries Claude Code writes as user entries that are not a request to the model:
+//  - "<command-name>/compact</command-name>" (newer versions lead with "<command-message>"):
+//    a slash command. One that set the model to work (a skill, a custom command) is a real
+//    request and stays a prompt; one that did no model work (/compact, /clear, /model) is not.
+//  - "<local-command-stdout>Compacted</local-command-stdout>": a local command's output.
+//  - "[Request interrupted by user]": written when the user stops a turn.
+const COMMAND = /^\s*<command-(?:name|message)>/;
+const LOCAL_COMMAND = /^\s*<local-command-/;
+const INTERRUPTED = /^\s*\[Request interrupted\b/;
+
+/** "/grill-me plan a comparison app": a slash command's own line, or null. */
+export function commandLine(text) {
+  const t = String(text || "");
+  if (!COMMAND.test(t)) return null;
+  const named = /<command-name>\s*([^<]*?)\s*<\/command-name>/.exec(t)?.[1];
+  const message = /<command-message>\s*([^<]*?)\s*<\/command-message>/.exec(t)?.[1];
+  const name = named || message;
+  if (!name) return null;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(t)?.[1]?.trim().split("\n")[0] || "";
+  return (name.startsWith("/") ? name : "/" + name) + (args ? " " + args : "");
+}
+
+/**
+ * Why a turn that no entry origin explains is still not a typed request, from its text and
+ * whether the model did any work in it: { kind: "command", name? } | { kind: "interrupted" } | null.
+ */
+export function textTrigger(text, worked) {
+  const t = String(text || "");
+  if (INTERRUPTED.test(t)) return { kind: "interrupted" };
+  if (LOCAL_COMMAND.test(t)) return { kind: "command" };
+  if (COMMAND.test(t) && !worked) return compact({ kind: "command", name: commandLine(t)?.split(" ")[0] || null });
+  return null;
+}
+
+/** The kinds that are not counted as prompts: nobody typed a request to the model. */
+export const NOT_TYPED = new Set(["task", "peer", "command", "interrupted"]);
+
 /** A hidden entry that still opens a turn: a message from another agent or session. */
 export const opensHiddenTurn = (e) => !!e && e.isMeta === true && entryTrigger(e)?.kind === "peer";
 
@@ -83,12 +120,20 @@ export function promptLabel(row) {
       .split("\n").map((s) => s.trim()).find(Boolean);
     return line ? line.slice(0, 200) : null;
   }
-  return null;
+  if (kind === "interrupted") return "interrupted";
+  if (LOCAL_COMMAND.test(text)) {
+    const out = text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    return out ? "command output: " + out.slice(0, 160) : "command output";
+  }
+  // A slash command, whether or not it set the model to work, reads as the user wrote it.
+  const command = commandLine(text);
+  return command ? command.slice(0, 200) : null;
 }
 
 /**
  * Label a stored row the way a fresh read would, for rows whose transcript is gone: a Claude
- * row with no label whose prompt is a task notification, and a Claude model's row stored
+ * row with no label whose prompt is a task notification, a slash command that did no model
+ * work, a command's output or an interruption, and a Claude model's row stored
  * before rows named their vendor (before August 2026) — only where the row recorded its
  * other metadata, since a project that turned that group off keeps it off. Returns the same
  * row when unchanged.
@@ -98,6 +143,10 @@ export function labelStoredRow(row) {
   let next = row;
   if (!row.synthetic && isTaskText(row.prompt)) {
     next = { ...next, synthetic: "task", trigger: compact({ kind: "task", status: taskStatus(row.prompt) }) };
+  } else if (!row.synthetic) {
+    const worked = (row.counts?.apiCalls || 0) > 0 || (Array.isArray(row.subagents) && row.subagents.length > 0);
+    const trigger = textTrigger(row.prompt, worked);
+    if (trigger) next = { ...next, synthetic: trigger.kind, trigger };
   }
   if (!row.vendor && row.cliVersion && /^claude-[a-z]/i.test(String(row.model || ""))) next = { ...next, vendor: "anthropic" };
   return next;

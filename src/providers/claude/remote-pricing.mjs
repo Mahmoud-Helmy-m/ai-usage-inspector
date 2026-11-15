@@ -139,37 +139,47 @@ function parseWindow(cell) {
   return tokens >= 1_000 ? tokens : null;
 }
 
+// "Jun 2026" / "January 2025" — a knowledge cutoff as the page writes it, or null.
+function parseCutoff(cell) {
+  const m = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{4})\b/i.exec(String(cell || ""));
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1, 3).toLowerCase()} ${m[2]}` : null;
+}
+
 /**
- * Parse the models overview into { "<model-id>": contextWindowTokens }. The
- * "Latest models" table runs one model per column, so its ids and windows are read
- * from their own rows and matched by column. The "All models" table runs one model
- * per row under a "Context window" column; its rows name models ("Claude Mythos
- * 5.2"), read as the pricing page's are. Ids the first table gives win. Dated ids
- * ("claude-haiku-4-5-20251001") are keyed without the date, as the rate table is.
+ * Parse the models overview into { "<model-id>": { window, maxOutput, cutoff } }, each
+ * field only where the page gives it. The "Latest models" table runs one model per
+ * column, so its ids and figures are read from their own rows ("Claude API ID",
+ * "Context window", "Max output", "Reliable knowledge cutoff") and matched by column.
+ * The "All models" table runs one model per row under "Context window" and "Max
+ * output" columns; its rows name models ("Claude Mythos 5.2"), read as the pricing
+ * page's are. What the first table gives wins. Dated ids ("claude-haiku-4-5-20251001")
+ * are keyed without the date, as the rate table is.
  */
-export function parseModelsMarkdown(md) {
-  const windows = {};
+export function parseModelFacts(md) {
+  const latest = {};
   const byName = {};
   let ids = null;
-  let windowColumn = null;
+  let columns = null;
   const label = (cell) => cell.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim();
+  const put = (into, id, key, value) => { if (id && value != null && into[id]?.[key] == null) (into[id] ||= {})[key] = value; };
   for (const line of String(md || "").split("\n")) {
-    if (line[0] !== "|") { ids = null; windowColumn = null; continue; }
+    if (line[0] !== "|") { ids = null; columns = null; continue; }
     const cells = line.split("|").slice(1, -1).map((c) => c.trim());
     // A separator row starts a new table: its columns are not the old table's,
-    // so ids read above it must never be matched to windows read below it. The
+    // so ids read above it must never be matched to figures read below it. The
     // header just above it names the columns of the table it starts.
     if (cells.length && cells.every((c) => /^:?-{2,}:?$/.test(c))) { ids = null; continue; }
     const name = label(cells[0] || "");
     if (/^Model$/i.test(name)) {
-      const at = cells.findIndex((c) => /context window/i.test(label(c)));
-      windowColumn = at > 0 ? at : null;
+      const at = (re) => { const i = cells.findIndex((c) => re.test(label(c))); return i > 0 ? i : null; };
+      columns = { window: at(/context window/i), maxOutput: at(/max output/i) };
+      if (columns.window === null && columns.maxOutput === null) columns = null;
       continue;
     }
-    if (windowColumn !== null) {
+    if (columns) {
       const id = nameToId(name);
-      const tokens = parseWindow(cells[windowColumn]);
-      if (id && tokens && !(id in byName)) byName[id] = tokens;
+      if (columns.window !== null) put(byName, id, "window", parseWindow(cells[columns.window]));
+      if (columns.maxOutput !== null) put(byName, id, "maxOutput", parseWindow(cells[columns.maxOutput]));
       continue;
     }
     if (/^Claude API ID$/i.test(name)) {
@@ -179,14 +189,22 @@ export function parseModelsMarkdown(md) {
       });
       continue;
     }
-    if (ids && cells.length - 1 === ids.length && /^Context window$/i.test(name)) {
-      cells.slice(1).forEach((cell, i) => {
-        const tokens = parseWindow(cell);
-        if (ids[i] && tokens) windows[ids[i]] = tokens;
-      });
-    }
+    if (!ids || cells.length - 1 !== ids.length) continue;
+    const field = /^Context window$/i.test(name) ? ["window", parseWindow]
+      : /^Max output$/i.test(name) ? ["maxOutput", parseWindow]
+        : /knowledge cutoff/i.test(name) ? ["cutoff", parseCutoff] : null;
+    if (field) cells.slice(1).forEach((cell, i) => put(latest, ids[i], field[0], field[1](cell)));
   }
-  return { ...byName, ...windows };
+  const out = {};
+  for (const id of new Set([...Object.keys(byName), ...Object.keys(latest)])) out[id] = { ...byName[id], ...latest[id] };
+  return out;
+}
+
+/** The models overview's context windows: { "<model-id>": tokens }. See parseModelFacts. */
+export function parseModelsMarkdown(md) {
+  const windows = {};
+  for (const [id, f] of Object.entries(parseModelFacts(md))) if (f.window) windows[id] = f.window;
+  return windows;
 }
 
 function readCache(file) {
@@ -293,13 +311,17 @@ export async function refreshPricing({
   // windows in place; it never holds back a rate refresh.
   let windows = cachedWindows;
   let windowChanges = [];
+  let facts = (cached && cached.facts) || null;
   try {
     const res = await fetchText(fetchImpl, modelsUrl, { accept: "text/markdown, text/plain, */*" }, timeoutMs);
     if (res.ok) {
-      const parsed = parseModelsMarkdown(await res.text());
+      const md = await res.text();
+      const parsed = parseModelsMarkdown(md);
       if (Object.keys(parsed).length) {
         windowChanges = diffWindows(cachedWindows, parsed);
         windows = { ...(cachedWindows || {}), ...parsed };
+        // Max output and knowledge cutoff: shown with a turn, never used to price it.
+        facts = { ...(cached?.facts || {}), ...parseModelFacts(md) };
       }
     }
   } catch {}
@@ -310,7 +332,7 @@ export async function refreshPricing({
   // The rate page failed. Keep what was known, keep any windows that did arrive
   // even with no rates cached yet, and note the attempt so the next sync backs off.
   const keep = (status) => {
-    writeCache(file, { ...(cached || {}), windows, attemptedAt: now });
+    writeCache(file, { ...(cached || {}), windows, facts, attemptedAt: now });
     return { status, rates: cached ? cached.rates || null : null, windows, ...(windowChanges.length ? { changes: windowChanges } : {}) };
   };
 
@@ -323,7 +345,7 @@ export async function refreshPricing({
 
   // Unchanged since last fetch — bump the timestamp, skip re-parsing.
   if (res.status === 304 && cached) {
-    writeCache(file, { ...cached, windows, fetchedAt: now });
+    writeCache(file, { ...cached, windows, facts, fetchedAt: now });
     return windowChanges.length
       ? { status: "updated", rates: cached.rates || null, windows, changes: windowChanges }
       : { status: "not-modified", rates: cached.rates || null, windows };
@@ -347,9 +369,9 @@ export async function refreshPricing({
   // Re-fetched, but the numbers are identical — no real change. Just record
   // that we checked (bump fetchedAt / refresh the etag) and report it.
   if (cached && changes.length === 0) {
-    writeCache(file, { ...cached, etag, fetchedAt: now, rates, windows });
+    writeCache(file, { ...cached, etag, fetchedAt: now, rates, windows, facts });
     return { status: "unchanged", rates, windows };
   }
-  writeCache(file, { etag, fetchedAt: now, source: url, rates, windows });
+  writeCache(file, { etag, fetchedAt: now, source: url, rates, windows, facts });
   return { status: "updated", rates, windows, changes };
 }

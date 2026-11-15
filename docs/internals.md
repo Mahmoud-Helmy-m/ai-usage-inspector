@@ -744,6 +744,7 @@ The viewer is a small HTTP service, so the data is scriptable without the UI:
 | Route | Purpose |
 |---|---|
 | `GET /api/status` | process identity: `app`, launcher `nonce`, `dataDir`, and connected-client count |
+| `GET /api/models` | what Anthropic's models page says of each Claude model — `window`, `maxOutput`, `cutoff` — from `pricing-claude.json`; shown in a turn's detail panel |
 | `GET /api/events` | every record as list items (280-char previews, no full text) |
 | `GET /api/search?q=` | full-text match over stored prompts/responses, session names, agent nicknames, and subagent run types and descriptions; returns matching record keys |
 | `POST /api/export` | `{keys:[...]}` -> the complete records, prompt and response included |
@@ -941,6 +942,8 @@ Claude Code marks each user entry with `origin.kind` (from about 2.1.29x also `t
 | Background task finished / stopped / failed | `task-notification`, visible; text starts `<task-notification>` in every version | `synthetic: "task"`, `trigger: { kind, status }` |
 | Subagent or teammate reporting back | `peer`, **hidden** (`isMeta`), `handback: true`, agent id in `from` | `synthetic: "peer"`, `trigger.via: "subagent"` |
 | Another session's message | `peer`, hidden, `fromSession: "local_<id>"`, its title in `name` | `synthetic: "peer"`, `trigger.via: "session"` |
+| Slash command the model did no work for (`/compact`, `/clear`), or a local command's `<local-command-stdout>` | `human`, visible | `synthetic: "command"` (a command the model worked on stays typed, shown as `/name args`) |
+| `[Request interrupted by user]` | `human`, visible | `synthetic: "interrupted"` |
 | Any other origin | as written | counted as typed, `trigger: { kind }` kept |
 
 Before 2.12.0 a notification was a typed prompt (582 of 3,147 Claude turns, $985, on the machine

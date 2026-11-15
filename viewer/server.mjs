@@ -365,6 +365,17 @@ const server = http.createServer(async (req, res) => {
         clients: clients.size,
       }));
     }
+    if (route === "/api/models") {
+      // What Anthropic's models page says of each Claude model — context window, max output,
+      // knowledge cutoff — from the machine's shared rate cache. Shown with a turn; {} offline.
+      let models = {};
+      try {
+        const cache = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".ai-usage-inspector", "pricing-claude.json"), "utf8"));
+        for (const [id, window] of Object.entries(cache.windows || {})) models[id] = { window };
+        for (const [id, facts] of Object.entries(cache.facts || {})) models[id] = { ...models[id], ...facts };
+      } catch {}
+      return send(res, 200, JSON.stringify(models));
+    }
     if (route === "/api/events") {
       if (req.method === "DELETE") {
         let body = {};

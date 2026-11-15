@@ -6,7 +6,7 @@
 
 ![Node](https://img.shields.io/badge/Node-%3E%3D18-339933?logo=node.js&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-success)
-![Tests](https://img.shields.io/badge/tests-645-success)
+![Tests](https://img.shields.io/badge/tests-649-success)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 </div>
@@ -399,7 +399,10 @@ windows and retry bounds these paths run under.
   and cost themselves, so their rows are never estimated.
 - **Turns nobody typed are not prompts.** Claude Code also starts a turn when a session is
   compacted (marked `⟳`), when a background task finishes, stops or fails (`⚙`), when a subagent
-  reports back (`↩`), and when another session sends a message (`⇄`, with that session's name).
+  reports back (`↩`), when another session sends a message (`⇄`, with that session's name),
+  for a slash command that set the model no work or a local command's output (`⌘`), and when
+  you stop a turn (`⏹`). A slash command the model worked on (a skill) stays a prompt, shown as
+  `/name args`.
   Each keeps its own row and its cost, which was really spent, but is counted apart from prompts,
   shown by a short line instead of its markup, and can be picked out with the **started by** filter.
 - **`effort` is Claude-specific**, and read from settings when a hook captures the turn; a later
