@@ -11,7 +11,9 @@ export function vendorOf(model) {
   if (extra) return extra.provider === "openrouter"
     ? providerForId(model.split("/").pop()) || model.split("/")[0].toLowerCase() : extra.provider;
   const id = String(model || "").trim().toLowerCase().split("/").pop();
-  if (anthropicModel(id)) return "anthropic";
+  // Any claude- id is Anthropic's, listed yet or not: a model launched after this version
+  // gets its vendor from its first turn.
+  if (anthropicModel(id) || /^claude-[a-z]/.test(id)) return "anthropic";
   if (openaiModel(id) || lookup(id, ["openai"]) || lookup(openaiId(id), ["openai"])) return "openai";
   return null;
 }

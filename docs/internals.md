@@ -538,7 +538,7 @@ Per-model rates ship built-in and are refreshed from these sources by the worker
 
 | Provider / vendor | Source | Cache |
 |---|---|---|
-| Claude | Anthropic's [pricing](https://platform.claude.com/docs/en/about-claude/pricing.md) and [models](https://platform.claude.com/docs/en/about-claude/models/overview.md) pages | `~/.ai-usage-inspector/pricing-claude.json` |
+| Claude | Anthropic's [pricing](https://platform.claude.com/docs/en/about-claude/pricing.md) and [models](https://platform.claude.com/docs/en/models/overview.md) pages | `~/.ai-usage-inspector/pricing-claude.json` |
 | z.ai | [Published pricing](https://docs.z.ai/guides/overview/pricing.md) | `~/.ai-usage-inspector/pricing-zai.json` |
 | OpenAI | [Official Standard/Fast/Flex pricing](https://developers.openai.com/api/docs/pricing.md); [models.dev](https://models.dev/api.json) only for missing ids | `~/.ai-usage-inspector/pricing-codex.json` |
 | Cursor | Cursor's [models & pricing](https://cursor.com/docs/models-and-pricing.md) docs | `~/.ai-usage-inspector/pricing-cursor.json` |
@@ -560,6 +560,20 @@ dashboard restarted while its sync still runs may start another, and the scan le
 agent at a time) keep that harmless. Refreshes **content-diff** the
 result: a cache and its log line only move when a rate actually changed, with the models that
 moved. Offline, or when cost is not tracked, the built-in tables are used and no fetch happens.
+
+**A new Claude model needs no code change.** From the pricing page every row `Claude <family>
+<version>` is read, whatever the family (the list of families was fixed before 2.12.0): base,
+5m/1h cache-write and cache-hit prices; fast rates, which that table writes as `$16 USD / MTok`
+(unread before 2.12.0, so a model newer than the built-in table had no fast price); and a second
+row "(for prompts over 100,000 tokens)" as a `tier` that a request whose prompt — input, cache
+reads and cache writes — is over that size pays (Haiku 5.5; rate revision 6 re-prices it). The
+models page gives windows from both its tables; before 2.12.0 only "Latest models" was read, so
+Mythos and older models kept a guessed window. Until Anthropic's pages have been fetched, a
+`claude-` id they do not list takes models.dev's `anthropic` listing (price, cache, tiers,
+window) before the Opus-tier guess, and any `claude-` id is vendor `anthropic`. A turn still
+priced by the guess makes the worker fetch within the hour; its estimate is then re-priced, and
+every correction also re-measures stored context against windows learned since. A tier the page
+stops listing while the model's prices stay the same is kept, rather than read as gone.
 
 **Other web pages cannot use the dashboard server.** Two checks in `viewer/server.mjs`:
 - Every request must name this machine in its `Host` header — `localhost` (or `localhost.`), `*.localhost` or an

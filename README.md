@@ -6,7 +6,7 @@
 
 ![Node](https://img.shields.io/badge/Node-%3E%3D18-339933?logo=node.js&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-success)
-![Tests](https://img.shields.io/badge/tests-635-success)
+![Tests](https://img.shields.io/badge/tests-644-success)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 </div>
@@ -254,7 +254,7 @@ The only thing written into an agent's own directory is its hook — listed in t
 and removed by `--uninstall`. Your prompts and costs never leave your machine: nothing this tool
 sends anywhere contains them. The only network requests it makes are for public price lists —
 [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing.md) and
-[models](https://platform.claude.com/docs/en/about-claude/models/overview.md),
+[models](https://platform.claude.com/docs/en/models/overview.md),
 [OpenAI pricing](https://developers.openai.com/api/docs/pricing.md),
 [Cursor models and pricing](https://cursor.com/docs/models-and-pricing.md), and
 [z.ai pricing](https://docs.z.ai/guides/overview/pricing.md). [models.dev](https://models.dev/api.json)
@@ -392,9 +392,10 @@ windows and retry bounds these paths run under.
 
 - **Some rows are approximate, and say so.** A row is marked `≈ estimated` when Cursor's
   local stores held no exact token counts (it derives them from text length), or when the
-  model has no listed price and is charged at its family default rate. Built-in rates cover
-  current models; the dashboard refreshes them, so a brand-new model is usually only
-  estimated until that first refresh. OpenCode and the VS Code agents report exact tokens
+  model has no listed price and is charged at its family default rate. A new Claude model needs
+  no update: its price, cache, fast and long-prompt rates and its context window are read from
+  Anthropic's pages (within the hour of its first turn), with models.dev's listing in between,
+  and its first turns are re-priced once they arrive. OpenCode and the VS Code agents report exact tokens
   and cost themselves, so their rows are never estimated.
 - **Turns nobody typed are not prompts.** Claude Code also starts a turn when a session is
   compacted (marked `⟳`), when a background task finishes, stops or fails (`⚙`), when a subagent

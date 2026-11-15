@@ -24,11 +24,13 @@ import path from "node:path";
 export const PRICING_URL =
   "https://platform.claude.com/docs/en/about-claude/pricing.md";
 
-// The models overview: one column per current model, with a "Claude API ID" row
-// and a "Context window" row. A model is listed here from its launch, which is
-// exactly when the built-in table does not know it yet.
+// The models overview. Its "Latest models" table runs one column per model, with a
+// "Claude API ID" row and a "Context window" row; its "All models" table runs one
+// row per model, older and limited-availability ones (Mythos) included. A model is
+// listed here from its launch, which is exactly when the built-in table does not
+// know it yet. (The old /about-claude/models/overview.md redirects here.)
 export const MODELS_URL =
-  "https://platform.claude.com/docs/en/about-claude/models/overview.md";
+  "https://platform.claude.com/docs/en/models/overview.md";
 
 // Shared across every project on this machine — pricing is global, not
 // per-project. Lives beside the installed app's global config. Per-provider
@@ -41,23 +43,33 @@ export const CACHE_FILE = path.join(
 
 const PRICE_FIELDS = ["input", "output", "cacheWrite5m", "cacheWrite1h", "cacheRead"];
 
-// "Claude Opus 4.8" -> "claude-opus-4-8". Trailing footnotes/links in the cell
-// (e.g. "Claude Sonnet 5 through August 31, 2026") are ignored: we only read
-// the leading `Claude <tier> <version>`.
-function nameToId(name) {
-  const m = /^Claude\s+(Fable|Mythos|Opus|Sonnet|Haiku)\s+(\d+(?:\.\d+)?)/i.exec(
-    String(name || "").trim(),
-  );
+// "Claude Opus 4.8" -> "claude-opus-4-8". Any one-word family is read, so a family
+// launched after this version still gets its own id and price. Links and notes in
+// the cell ("Claude Mythos 5.2 ([limited availability](...))", "(for prompts over
+// 100,000 tokens)") are ignored: only the leading `Claude <family> <version>`.
+export function nameToId(name) {
+  const plain = String(name || "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim();
+  const m = /^Claude\s+([A-Za-z]+)\s+(\d+(?:\.\d+)?)\b/i.exec(plain);
   if (!m) return null;
   return `claude-${m[1].toLowerCase()}-${m[2].replace(/\./g, "-")}`;
 }
 
-// "$12.50 / MTok" -> 12.5 ; non-price cells -> null.
+// "$12.50 / MTok" -> 12.5, "$16 USD / MTok" -> 16 (the fast-mode table names the
+// currency, which until 2.12.0 left every fast rate unread), "From $0.10 / MTok"
+// -> 0.1 ; non-price cells -> null.
 function parsePrice(cell) {
-  const m = /\$\s*([\d.]+)\s*\/\s*MTok/i.exec(String(cell || ""));
+  const m = /\$\s*([\d.,]+)\s*(?:[A-Z]{3}\s*)?\/\s*MTok/i.exec(String(cell || ""));
   if (!m) return null;
-  const n = Number(m[1]);
+  const n = Number(m[1].replace(/,/g, ""));
   return Number.isFinite(n) ? n : null;
+}
+
+// "(for prompts over 100,000 tokens)" -> 100000: a row priced for long prompts only.
+function overTokens(cell) {
+  const m = /for prompts over\s+([\d,]+)\s*(K)?\s*tokens/i.exec(String(cell || ""));
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, "")) * (m[2] ? 1_000 : 1);
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 // Parse the pricing markdown into { "<model-id>": { input, output, ... } }.
@@ -68,8 +80,13 @@ function parsePrice(cell) {
 // 5.1's cache hits are 0.025x input, not the usual 0.1x. First row for a given
 // id wins: the canonical "Model pricing" table sits above the batch/fast-mode
 // tables, and currently effective pricing is listed before any future price.
+// A model priced by prompt length (Haiku 5.5) has a second row "(for prompts over
+// 100,000 tokens)"; it becomes a tier, { size, input, output, ... }, which a
+// request whose whole prompt — input, cache reads and cache writes — is over
+// `size` pays instead.
 export function parsePricingMarkdown(md) {
   const rates = {};
+  const tiers = {};
   const fastRates = {};
   let fast = false;
   for (const line of String(md || "").split("\n")) {
@@ -87,7 +104,9 @@ export function parsePricingMarkdown(md) {
     }
     if (cells[1].includes(" / ")) continue;
     const id = nameToId(cells[1]);
-    if (!id || id in rates) continue;
+    if (!id) continue;
+    const over = overTokens(cells[1]);
+    if (over ? (tiers[id] || []).some((t) => t.size === over) : id in rates) continue;
     const prices = cells.slice(2).map(parsePrice).filter((n) => n != null);
     if (prices.length < 2) continue;
     const input = prices[0];
@@ -97,7 +116,11 @@ export function parsePricingMarkdown(md) {
     if (prices.length === 5 && prices.slice(1, 4).every((n) => n >= 0)) {
       [rate.cacheWrite5m, rate.cacheWrite1h, rate.cacheRead] = prices.slice(1, 4);
     }
-    rates[id] = rate;
+    if (over) (tiers[id] ||= []).push({ size: over, ...rate });
+    else rates[id] = rate;
+  }
+  for (const [id, list] of Object.entries(tiers)) {
+    if (rates[id]) rates[id].tiers = list.sort((a, b) => a.size - b.size);
   }
   for (const [id, rate] of Object.entries(fastRates)) {
     if (rates[id]) rates[id].fast = rate;
@@ -117,22 +140,38 @@ function parseWindow(cell) {
 }
 
 /**
- * Parse the models overview into { "<model-id>": contextWindowTokens }. Its tables
- * run one model per column, so the ids and the windows are read from their own
- * rows and matched by column. Dated ids ("claude-haiku-4-5-20251001") are keyed
- * without the date, as the rate table is.
+ * Parse the models overview into { "<model-id>": contextWindowTokens }. The
+ * "Latest models" table runs one model per column, so its ids and windows are read
+ * from their own rows and matched by column. The "All models" table runs one model
+ * per row under a "Context window" column; its rows name models ("Claude Mythos
+ * 5.2"), read as the pricing page's are. Ids the first table gives win. Dated ids
+ * ("claude-haiku-4-5-20251001") are keyed without the date, as the rate table is.
  */
 export function parseModelsMarkdown(md) {
   const windows = {};
+  const byName = {};
   let ids = null;
+  let windowColumn = null;
   const label = (cell) => cell.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim();
   for (const line of String(md || "").split("\n")) {
-    if (line[0] !== "|") { ids = null; continue; }
+    if (line[0] !== "|") { ids = null; windowColumn = null; continue; }
     const cells = line.split("|").slice(1, -1).map((c) => c.trim());
     // A separator row starts a new table: its columns are not the old table's,
-    // so ids read above it must never be matched to windows read below it.
+    // so ids read above it must never be matched to windows read below it. The
+    // header just above it names the columns of the table it starts.
     if (cells.length && cells.every((c) => /^:?-{2,}:?$/.test(c))) { ids = null; continue; }
     const name = label(cells[0] || "");
+    if (/^Model$/i.test(name)) {
+      const at = cells.findIndex((c) => /context window/i.test(label(c)));
+      windowColumn = at > 0 ? at : null;
+      continue;
+    }
+    if (windowColumn !== null) {
+      const id = nameToId(name);
+      const tokens = parseWindow(cells[windowColumn]);
+      if (id && tokens && !(id in byName)) byName[id] = tokens;
+      continue;
+    }
     if (/^Claude API ID$/i.test(name)) {
       ids = cells.slice(1).map((c) => {
         const m = /`?(claude-[a-z0-9-]+)`?/i.exec(c);
@@ -147,7 +186,7 @@ export function parseModelsMarkdown(md) {
       });
     }
   }
-  return windows;
+  return { ...byName, ...windows };
 }
 
 function readCache(file) {
@@ -189,7 +228,8 @@ export function diffRates(oldRates, nextRates) {
     const y = b[id];
     if (!y) changes.push({ id, type: "removed", from: x });
     else if (!x) changes.push({ id, type: "added", to: y });
-    else if (PRICE_FIELDS.some((k) => x[k] !== y[k]) || ["input", "output"].some((k) => x.fast?.[k] !== y.fast?.[k]))
+    else if (PRICE_FIELDS.some((k) => x[k] !== y[k]) || ["input", "output"].some((k) => x.fast?.[k] !== y.fast?.[k])
+      || JSON.stringify(x.tiers || []) !== JSON.stringify(y.tiers || []))
       changes.push({ id, type: "changed", from: x, to: y });
   }
   return changes;

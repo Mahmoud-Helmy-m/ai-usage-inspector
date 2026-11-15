@@ -80,7 +80,7 @@ test("Claude built-in fast prices scale all caches, including Opus 5.5's 0.05x h
     cache_read_input_tokens: 1e6, cache_creation: { ephemeral_5m_input_tokens: 1e6, ephemeral_1h_input_tokens: 1e6 } });
   assert.equal(cost.input, 8); assert.equal(cost.output, 40); assert.equal(cost.cacheRead, .4);
   assert.equal(cost.cacheWrite, 26); assert.equal(cost.source, "priced");
-  assert.equal(cost.rates, 5); assert.equal(cost.supersedes, 5);
+  assert.equal(cost.rates, 6); assert.equal(cost.supersedes, 5);
   for (const id of ["claude-opus-5", "claude-opus-4-8"]) {
     const c = claudePrices.costOf(id, { speed: "fast", input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6 });
     assert.equal(c.input, 10); assert.equal(c.output, 50); assert.equal(c.cacheRead, 1);
@@ -334,7 +334,7 @@ test("Claude transcript carries fast usage and supersedes into the stored row", 
   claudeTranscript(file, dir, "claude-opus-5-5", { speed: "fast", input_tokens: 1e6, cache_read_input_tokens: 1e6 });
   await ingestTranscript(claude, { transcriptPath: file, cwd: dir });
   const row = readRows(path.join(dir, ".ai-usage", "usage.ndjson"))[0];
-  assert.equal(row.cost.total, 8.4); assert.equal(row.cost.supersedes, 5); assert.equal(row.cost.rates, 5);
+  assert.equal(row.cost.total, 8.4); assert.equal(row.cost.supersedes, 5); assert.equal(row.cost.rates, 6);
 });
 
 test("models.dev rateSource survives addCost and both agents' stored rows; agent context wins", async (t) => {

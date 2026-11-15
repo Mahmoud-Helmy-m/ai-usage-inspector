@@ -26,7 +26,9 @@ export const SCAN_STATUSES = new Set(["ok", "locked", "unsupported-schema", "mis
 //    no-token parts lose a wrong "estimated" label (2.11.1).
 // 9: Claude fast messages were incorrectly priced at standard rates.
 // 10: Claude turns started by a task notification or another agent are labelled, and a
-//     message from another agent or session opens its own turn (2.12.0).
+//     message from another agent or session opens its own turn; Haiku 5.5 requests over
+//     100,000 prompt tokens take its long-prompt rates, fast turns the fast rates the page
+//     writes as "$N USD / MTok" (2.12.0).
 export const REPAIR_EPOCH = 10;
 
 // Which agents' stored rows each epoch's changes touch. Epochs before this map

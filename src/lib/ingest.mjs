@@ -40,7 +40,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 42: the server refuses other hosts, and changes or exports without the dashboard header.
 // 43: a "synced" live event ends the refresh label; the detail panel shows the endpoint.
 // 44: turns are labelled by what started them (task, subagent, another session); "started by" filter.
-export const VIEWER_VERSION = "44";
+// 45: bundles carry the Claude page parser that reads fast, long-prompt and All-models windows.
+export const VIEWER_VERSION = "45";
 
 // A project gets viewer/ and nothing else — no src/ tree beside it — so the
 // modules the bundled dashboard imports are copied in next to it, under the

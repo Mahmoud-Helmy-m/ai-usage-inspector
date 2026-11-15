@@ -1,0 +1,126 @@
+import "../test-support/isolate.mjs";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { nameToId, parseModelsMarkdown, parsePricingMarkdown } from "../src/providers/claude/remote-pricing.mjs";
+import { applyRemoteRates, contextMax, costOf, knownContextMax, modelInfo, pricedModel, RATES_REVISION } from "../src/providers/claude/pricing.mjs";
+import * as modelsdev from "../src/lib/vendors/modelsdev/remote-pricing.mjs";
+import { vendorOf } from "../src/lib/vendors/index.mjs";
+import { correctEstimatedCosts } from "../src/lib/estimates.mjs";
+
+// A Claude model launched after a release must be priced, fast and long-prompt rates
+// included, with its window and vendor, from Anthropic's own pages without a code
+// edit. Fixtures are trimmed copies of those pages as served on 2026-11-16.
+const fixture = (name) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", name), "utf8");
+const PRICING = fixture("claude-pricing-2026-11.md");
+const MODELS = fixture("claude-models-2026-11.md");
+const usage = (input, output, cacheRead = 0, cacheWrite = 0, extra = {}) => ({
+  input_tokens: input, output_tokens: output, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: cacheWrite, ...extra,
+});
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+
+test("model names map to ids for any family, ignoring links and notes", () => {
+  assert.equal(nameToId("Claude Opus 4.8"), "claude-opus-4-8");
+  assert.equal(nameToId("Claude Lyric 1"), "claude-lyric-1", "a family this version has never seen");
+  assert.equal(nameToId("[Claude Mythos 5.2](https://x/mythos-5-2) ([limited availability](https://y))"), "claude-mythos-5-2");
+  assert.equal(nameToId("Claude Haiku 5.5 (for prompts over 100,000 tokens)"), "claude-haiku-5-5");
+  assert.equal(nameToId("Claude Sonnet 5 through August 31, 2026"), "claude-sonnet-5");
+  for (const cell of ["Model", "Claude API ID", "Claude Code", "Feature"]) assert.equal(nameToId(cell), null, cell);
+});
+
+test("the pricing page gives base, cache, fast and long-prompt rates; batch rows never leak in", () => {
+  const rates = parsePricingMarkdown(PRICING);
+  assert.deepEqual(rates["claude-fable-5-2"], { input: 8, output: 40, cacheWrite5m: 10, cacheWrite1h: 16, cacheRead: 0.2, fast: { input: 16, output: 80 } });
+  assert.deepEqual(rates["claude-mythos-5-2"].fast, { input: 16, output: 80 }, "fast rows written as $16 USD / MTok");
+  assert.deepEqual(rates["claude-opus-5-5"].fast, { input: 8, output: 40 });
+  assert.deepEqual(rates["claude-haiku-5-5"], {
+    input: 0.1, output: 0.5, cacheWrite5m: 0.125, cacheWrite1h: 0.2, cacheRead: 0.01,
+    tiers: [{ size: 100_000, input: 0.5, output: 2.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05 }],
+  });
+  assert.equal(rates["claude-haiku-4-5"].tiers, undefined);
+});
+
+test("the models page gives windows from both tables, older and limited-availability models included", () => {
+  const windows = parseModelsMarkdown(MODELS);
+  assert.equal(windows["claude-mythos-5-2"], 1_000_000, "only in the All models table");
+  assert.equal(windows["claude-opus-4-5"], 200_000);
+  assert.equal(windows["claude-haiku-4-5"], 200_000);
+  assert.equal(windows["claude-fable-5-2"], 1_000_000, "from the Latest models table");
+});
+
+test("a model launched after this version is priced, sized and attributed from the pages alone", () => {
+  const id = "claude-lyric-1";
+  assert.equal(pricedModel(id), false, "a guess until the pages name it");
+  const lyric = "| Claude Lyric 1 | $3 / MTok | $3.75 / MTok | $6 / MTok | $0.30 / MTok | $15 / MTok |";
+  const fast = "### Fast mode pricing\n| Model | Input | Output |\n| --- | --- | --- |\n| Claude Lyric 1 | $6 USD / MTok | $30 USD / MTok |";
+  const rates = parsePricingMarkdown(`## Model pricing\n| Model | a | b | c | d | e |\n| --- | --- | --- | --- | --- | --- |\n${lyric}\n${fast}`);
+  const windows = parseModelsMarkdown("| Model | Capabilities: Context window |\n| --- | --- |\n| [Claude Lyric 1](https://x) | 1M tokens |");
+  applyRemoteRates(rates, windows);
+  assert.equal(pricedModel(id), true);
+  assert.equal(contextMax(id), 1_000_000);
+  assert.equal(knownContextMax(id), 1_000_000);
+  assert.equal(vendorOf(id), "anthropic");
+  const c = costOf(id, usage(1e6, 1e6, 1e6, 1e6));
+  assert.equal(c.source, "priced");
+  near(c.total, 3 + 15 + 0.3 + 3.75);
+  near(costOf(id, usage(1e6, 1e6, 0, 0, { speed: "fast" })).total, 36);
+});
+
+test("Haiku 5.5 requests over 100,000 prompt tokens, cache included, pay its long-prompt rates", () => {
+  near(costOf("claude-haiku-5-5", usage(100_000, 1_000)).total, 0.01 + 0.0005);
+  // 20,000 input + 70,000 cache reads + 10,001 cache writes = 100,001: over the line.
+  const over = costOf("claude-haiku-5-5", usage(20_000, 1_000, 70_000, 10_001));
+  near(over.total, (20_000 * 0.5 + 1_000 * 2.5 + 70_000 * 0.05 + 10_001 * 0.625) / 1e6);
+  assert.equal(over.source, "priced");
+  assert.equal(over.supersedes, 6, "stored costs from before revision 6 are worked out again");
+  assert.equal(RATES_REVISION, 6);
+  assert.equal(modelInfo("claude-haiku-5-5", 100_001).tier, 100_000);
+});
+
+test("a refresh that lists no tier keeps the known one while the prices are unchanged", () => {
+  applyRemoteRates({ "claude-haiku-5-5": { input: 0.1, output: 0.5 } }, {});
+  assert.equal(modelInfo("claude-haiku-5-5", 200_000).input, 0.5);
+  applyRemoteRates({ "claude-haiku-5-5": { input: 0.2, output: 1 } }, {});
+  assert.equal(modelInfo("claude-haiku-5-5", 200_000).input, 0.2, "new prices with no tier: none is assumed");
+  applyRemoteRates(parsePricingMarkdown(PRICING), {});
+  assert.equal(modelInfo("claude-haiku-5-5", 200_000).input, 0.5);
+});
+
+test("fast turns on the newest models are priced at their fast rates, not estimated", () => {
+  for (const id of ["claude-fable-5-2", "claude-mythos-5-2"]) {
+    const c = costOf(id, usage(1e6, 1e6, 0, 0, { speed: "fast" }));
+    assert.equal(c.source, "priced", id);
+    near(c.total, 96);
+  }
+});
+
+test("before Anthropic's pages are fetched, a new Claude model takes models.dev's Anthropic listing, not the guess", (t) => {
+  const file = modelsdev.CACHE_FILE;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const listing = { anthropic: { models: { "claude-verse-2": {
+    cost: { input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 }, limit: { context: 500_000 },
+  } } } };
+  fs.writeFileSync(file, JSON.stringify({ rates: modelsdev.parseModelsDev(listing), fetchedAt: Date.now() }));
+  const at = new Date(Date.now() + 5_000);
+  fs.utimesSync(file, at, at);
+  t.after(() => fs.rmSync(file, { force: true }));
+  const c = costOf("claude-verse-2", usage(1e6, 1e6, 1e6, 1e6));
+  assert.equal(c.source, "priced");
+  assert.equal(c.rateSource, "models.dev");
+  near(c.total, 1 + 5 + 0.1 + 1.25);
+  assert.equal(contextMax("claude-verse-2"), 500_000);
+  assert.equal(vendorOf("claude-verse-2"), "anthropic");
+});
+
+test("an estimates correction also re-measures stored context against windows learned since", async () => {
+  const calls = [];
+  const provider = {
+    id: "claude", pricedModel: () => true, transcriptId: () => null, discoverTranscripts: async () => [],
+    repairStoredContext: async (stores) => { calls.push(stores); return 3; },
+  };
+  const out = await correctEstimatedCosts(provider, { transcripts: [] });
+  assert.deepEqual(calls, [[]]);
+  assert.equal(out.remeasured, 3);
+});

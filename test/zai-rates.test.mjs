@@ -236,7 +236,7 @@ test("zai: no-refresh blocks every real fetch and imports stay offline", async (
   } finally { globalThis.fetch = fetch; process.env.AI_USAGE_NO_PRICING_REFRESH = flag; }
 });
 test("zai: vendor distinguishes models, unknowns and strips recursively with meta", (t) => {
-  for (const [id, vendor] of [["GLM-999", "z.ai"], ["zai/GLM-5.3-Flash", "z.ai"], ["claude-opus-5", "anthropic"], ["claude-haiku-4-5-20251001", "anthropic"], ["gpt-5.5", "openai"], ["gpt-unknown", null], ["claude-unknown", null], [null, null]]) assert.equal(vendorOf(id), vendor, id);
+  for (const [id, vendor] of [["GLM-999", "z.ai"], ["zai/GLM-5.3-Flash", "z.ai"], ["claude-opus-5", "anthropic"], ["claude-haiku-4-5-20251001", "anthropic"], ["gpt-5.5", "openai"], ["gpt-unknown", null], ["claude-unknown", "anthropic"], [null, null]]) assert.equal(vendorOf(id), vendor, id);
   for (const [id, vendor] of [["claude-opus-5", "anthropic"], ["gpt-5.5", "openai"], ["unlisted", null]]) assert.equal(transcript(t, id).vendor, vendor);
   const row = { ...transcript(t, "glm-5.3"), subagents: [{ vendor: "z.ai", subagents: [{ vendor: "openai" }] }] };
   assert.equal(applyFieldSelection(row, {}).vendor, "z.ai");

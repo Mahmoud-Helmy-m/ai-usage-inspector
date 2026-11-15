@@ -16,7 +16,8 @@ import { lookup, platformOf, anthropicId } from "../../lib/vendors/modelsdev/pri
 // turn cost at the time stands — but these were never Anthropic's prices.
 // Revision 4 changed no rate: it stopped a message with no tokens marking its turn estimated.
 // Revision 5 corrects fast messages previously billed at standard rates.
-export const RATES_REVISION = 5;
+// Revision 6 prices Haiku 5.5 requests over 100,000 prompt tokens at its long-prompt rates.
+export const RATES_REVISION = 6;
 const CORRECTED_IN = {
   // Missing from the table before revision 2. Without fetched rates they were
   // priced at the Opus-tier guess — Sonnet 5 2.5x too high, Fable and Mythos 5.1
@@ -27,6 +28,9 @@ const CORRECTED_IN = {
   // with or without fetched rates, which only ever carried input and output.
   "claude-fable-5-1": 2,
   "claude-mythos-5-1": 2,
+  // A request whose prompt is over 100,000 tokens pays 5x; before revision 6 every
+  // request paid the short-prompt rates.
+  "claude-haiku-5-5": 6,
 };
 
 export { zeroCost, addCost };
@@ -53,12 +57,15 @@ function model(input, output, ctx, { cacheWrite5m, cacheWrite1h, cacheRead, fast
 // Keyed by normalized model id (date suffix stripped, see normalize()).
 // Figures from Anthropic's pricing and models pages; fast rates checked 2026-09-28.
 const TABLE = {
+  "claude-fable-5-2": model(8, 40, 1_000_000, { cacheRead: 0.2, fast: { input: 16, output: 80 } }),
+  "claude-mythos-5-2": model(8, 40, 1_000_000, { cacheRead: 0.2, fast: { input: 16, output: 80 } }),
   "claude-fable-5-1": model(10, 50, 1_000_000, { cacheRead: 0.25 }),
   "claude-mythos-5-1": model(10, 50, 1_000_000, { cacheRead: 0.25 }),
   "claude-fable-5": model(10, 50, 1_000_000),
   "claude-mythos-5": model(10, 50, 1_000_000),
   "claude-opus-5-5": model(4, 20, 1_000_000, { cacheRead: 0.2, fast: { input: 8, output: 40 } }),
   "claude-opus-5": model(5, 25, 1_000_000, { fast: { input: 10, output: 50 } }),
+  "claude-sonnet-5-5": model(2, 10, 1_000_000, { cacheRead: 0.1 }),
   "claude-sonnet-5": model(2, 10, 1_000_000),
   "claude-opus-4-8": model(5, 25, 1_000_000, { fast: { input: 10, output: 50 } }),
   "claude-opus-4-7": model(5, 25, 1_000_000),
@@ -67,8 +74,26 @@ const TABLE = {
   "claude-opus-4-1": model(15, 75, 200_000),
   "claude-sonnet-4-6": model(3, 15, 1_000_000),
   "claude-sonnet-4-5": model(3, 15, 200_000),
+  // Priced by prompt length: a request over 100,000 prompt tokens pays the tier.
+  "claude-haiku-5-5": { ...model(0.1, 0.5, 1_000_000, { cacheWrite5m: 0.125, cacheWrite1h: 0.2, cacheRead: 0.01 }),
+    tiers: [{ size: 100_000, input: 0.5, output: 2.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05 }] },
   "claude-haiku-4-5": model(1, 5, 200_000),
 };
+
+// Long-prompt tiers as fetched: each needs a size and an input and output price.
+const validTiers = (list) => Array.isArray(list) && list.length
+  && list.every((t) => t && tokens(t.size) && price(t.input) && price(t.output)) ? list.map((t) => ({ ...t })) : null;
+
+/** The rates a request of `promptSize` tokens pays: its model's, or the tier it is over. */
+function withTier(info, promptSize) {
+  if (!info.tiers || !(promptSize > 0)) return info;
+  const tier = info.tiers.filter((t) => promptSize > t.size).at(-1);
+  if (!tier) return info;
+  // A cache price the tier does not give keeps the model's own ratio to input.
+  const ratio = (key) => (price(tier[key]) ? tier[key] : info.input > 0 ? tier.input * (info[key] / info.input) : tier.input);
+  return { ...info, input: tier.input, output: tier.output, cacheWrite5m: ratio("cacheWrite5m"),
+    cacheWrite1h: ratio("cacheWrite1h"), cacheRead: ratio("cacheRead"), tier: tier.size };
+}
 
 // Unknown Claude models fall back to the current Opus tier. The rate is a
 // guess, so entries built from it carry `estimated` and any cost derived from
@@ -115,6 +140,11 @@ export function applyRemoteRates(rates, windows) {
           : known && known.input > 0 ? fetched.input * (known[key] / known.input) : undefined;
       }
       OVERRIDES[id] = model(fetched.input, fetched.output, ctx, cache, windowKnown);
+      // Tiers come from the page. A page that lists none for a model whose prices did not
+      // move keeps the ones known, rather than read a tier row it failed to parse as gone.
+      const tiers = validTiers(fetched.tiers)
+        || (known?.tiers && known.input === fetched.input && known.output === fetched.output ? known.tiers : null);
+      if (tiers) OVERRIDES[id].tiers = tiers;
       if (price(fetched.fast?.input) && price(fetched.fast?.output)) OVERRIDES[id].fast = { ...fetched.fast };
       else if (known?.fast) OVERRIDES[id].fast = known.fast;
       if (known?.fastStandard) OVERRIDES[id].fastStandard = true;
@@ -166,7 +196,18 @@ export function modelInfo(modelId, promptSize = 0) {
       cacheWrite1h: extra.cacheWrite ?? extra.input, cacheRead: extra.cacheRead ?? null,
       ...(platform ? { contextMax: standard?.contextMax || null, windowKnown: !!standard?.windowKnown } : {}) };
   }
-  return OVERRIDES[id] || TABLE[id] || FALLBACK;
+  const own = OVERRIDES[id] || TABLE[id];
+  if (own) return withTier(own, promptSize);
+  // A Claude model Anthropic's pages have not given this version yet (they are fetched at
+  // most every 12 hours, or within the hour once a guessed model is seen): models.dev's
+  // listing for Anthropic, which carries the price, cache prices, tiers and window, before
+  // the guess. Its single cache-write price is the 5m one; 1h writes are 2x input.
+  if (id.startsWith("claude-")) {
+    const listed = lookup(id, ["anthropic"], promptSize);
+    if (listed) return { ...listed, cacheWrite5m: listed.cacheWrite ?? listed.input * 1.25,
+      cacheWrite1h: listed.input * 2, cacheRead: listed.cacheRead ?? null };
+  }
+  return FALLBACK;
 }
 
 /** Whether a model is priced from a real rate — Anthropic's, fetched, or z.ai's — rather than a guess. */
