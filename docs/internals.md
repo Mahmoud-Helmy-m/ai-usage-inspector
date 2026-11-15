@@ -570,8 +570,9 @@ reads and cache writes — is over that size pays (Haiku 5.5; rate revision 6 re
 models page gives windows from both its tables; before 2.12.0 only "Latest models" was read, so
 Mythos and older models kept a guessed window. Until Anthropic's pages have been fetched, a
 `claude-` id they do not list takes models.dev's `anthropic` listing (price, cache, tiers,
-window) before the Opus-tier guess, and any `claude-` id is vendor `anthropic`. A turn still
-priced by the guess makes the worker fetch within the hour; its estimate is then re-priced, and
+window) before the Opus-tier guess — still labelled `estimated`, since it is not Anthropic's own
+figure — and any `claude-` id is vendor `anthropic`. A turn still estimated makes the worker
+fetch within the hour; its estimate is then re-priced from Anthropic's pages, and
 every correction also re-measures stored context against windows learned since. A tier the page
 stops listing while the model's prices stay the same is kept, rather than read as gone.
 
@@ -952,7 +953,9 @@ run: its sidecar names the Agent call, so it belongs to the turn that made it.
 No cost moves: the same messages are only split at one more point (on that machine, every Claude
 transcript re-read gave the same total to the micro-dollar). Repair epoch 10 re-reads Claude. A
 row whose transcript is gone is labelled when the dashboard loads it (`labelStoredRow`, by its
-`<task-notification>` text; a copy of `trigger.mjs` rides beside each viewer bundle), and the
+`<task-notification>` text; a copy of `trigger.mjs` rides beside each viewer bundle; the same
+step gives a `claude-` row stored before rows named their vendor `vendor: "anthropic"`, where the
+row recorded its other metadata), and the
 list carries `promptLabel` — "task completed: <summary>", or the message's first line — for the
 prompt column. The stored text is unchanged, so search still finds it.
 

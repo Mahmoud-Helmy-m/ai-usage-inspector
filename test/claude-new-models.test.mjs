@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { nameToId, parseModelsMarkdown, parsePricingMarkdown } from "../src/providers/claude/remote-pricing.mjs";
-import { applyRemoteRates, contextMax, costOf, knownContextMax, modelInfo, pricedModel, RATES_REVISION } from "../src/providers/claude/pricing.mjs";
+import { applyRemoteRates, contextMax, costOf, guessedModels, knownContextMax, modelInfo, pricedModel, RATES_REVISION } from "../src/providers/claude/pricing.mjs";
 import * as modelsdev from "../src/lib/vendors/modelsdev/remote-pricing.mjs";
 import { vendorOf } from "../src/lib/vendors/index.mjs";
 import { correctEstimatedCosts } from "../src/lib/estimates.mjs";
@@ -96,7 +96,7 @@ test("fast turns on the newest models are priced at their fast rates, not estima
   }
 });
 
-test("before Anthropic's pages are fetched, a new Claude model takes models.dev's Anthropic listing, not the guess", (t) => {
+test("before Anthropic's pages are fetched, a new Claude model takes models.dev's Anthropic listing, still estimated until they are", (t) => {
   const file = modelsdev.CACHE_FILE;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const listing = { anthropic: { models: { "claude-verse-2": {
@@ -107,11 +107,19 @@ test("before Anthropic's pages are fetched, a new Claude model takes models.dev'
   fs.utimesSync(file, at, at);
   t.after(() => fs.rmSync(file, { force: true }));
   const c = costOf("claude-verse-2", usage(1e6, 1e6, 1e6, 1e6));
-  assert.equal(c.source, "priced");
+  assert.equal(c.source, "estimated", "not Anthropic's figure: kept correctable");
   assert.equal(c.rateSource, "models.dev");
   near(c.total, 1 + 5 + 0.1 + 1.25);
+  assert.equal(pricedModel("claude-verse-2"), false);
+  assert.ok(guessedModels().includes("claude-verse-2"), "so the worker fetches Anthropic's pages within the hour");
   assert.equal(contextMax("claude-verse-2"), 500_000);
   assert.equal(vendorOf("claude-verse-2"), "anthropic");
+  // Once the pages list it, the official price is used and the estimate can be corrected.
+  applyRemoteRates({ "claude-verse-2": { input: 2, output: 8 } }, { "claude-verse-2": 500_000 });
+  assert.equal(pricedModel("claude-verse-2"), true);
+  const official = costOf("claude-verse-2", usage(1e6, 1e6));
+  assert.equal(official.source, "priced");
+  near(official.total, 10);
 });
 
 test("an estimates correction also re-measures stored context against windows learned since", async () => {
@@ -123,4 +131,7 @@ test("an estimates correction also re-measures stored context against windows le
   const out = await correctEstimatedCosts(provider, { transcripts: [] });
   assert.deepEqual(calls, [[]]);
   assert.equal(out.remeasured, 3);
+  // A store that could not be locked fails the correction, so it is not recorded as done.
+  provider.repairStoredContext = async () => { throw new Error("locked"); };
+  await assert.rejects(correctEstimatedCosts(provider, { transcripts: [] }), /locked/);
 });

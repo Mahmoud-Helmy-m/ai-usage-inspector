@@ -41,7 +41,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 43: a "synced" live event ends the refresh label; the detail panel shows the endpoint.
 // 44: turns are labelled by what started them (task, subagent, another session); "started by" filter.
 // 45: bundles carry the Claude page parser that reads fast, long-prompt and All-models windows.
-export const VIEWER_VERSION = "45";
+// 46: rows stored before rows named their vendor show it (anthropic for claude- models).
+export const VIEWER_VERSION = "46";
 
 // A project gets viewer/ and nothing else — no src/ tree beside it — so the
 // modules the bundled dashboard imports are copied in next to it, under the

@@ -88,9 +88,17 @@ export function promptLabel(row) {
 
 /**
  * Label a stored row the way a fresh read would, for rows whose transcript is gone: a Claude
- * row with no label whose prompt is a task notification. Returns the same row when unchanged.
+ * row with no label whose prompt is a task notification, and a Claude model's row stored
+ * before rows named their vendor (before August 2026) — only where the row recorded its
+ * other metadata, since a project that turned that group off keeps it off. Returns the same
+ * row when unchanged.
  */
 export function labelStoredRow(row) {
-  if (!row || (row.provider && row.provider !== "claude") || row.synthetic || !isTaskText(row.prompt)) return row;
-  return { ...row, synthetic: "task", trigger: compact({ kind: "task", status: taskStatus(row.prompt) }) };
+  if (!row || (row.provider && row.provider !== "claude")) return row;
+  let next = row;
+  if (!row.synthetic && isTaskText(row.prompt)) {
+    next = { ...next, synthetic: "task", trigger: compact({ kind: "task", status: taskStatus(row.prompt) }) };
+  }
+  if (!row.vendor && row.cliVersion && /^claude-[a-z]/i.test(String(row.model || ""))) next = { ...next, vendor: "anthropic" };
+  return next;
 }

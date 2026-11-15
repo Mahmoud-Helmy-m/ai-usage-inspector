@@ -201,11 +201,13 @@ export function modelInfo(modelId, promptSize = 0) {
   // A Claude model Anthropic's pages have not given this version yet (they are fetched at
   // most every 12 hours, or within the hour once a guessed model is seen): models.dev's
   // listing for Anthropic, which carries the price, cache prices, tiers and window, before
-  // the guess. Its single cache-write price is the 5m one; 1h writes are 2x input.
+  // the guess. Its single cache-write price is the 5m one; 1h writes are 2x input. It is
+  // still not Anthropic's own figure, so it stays `estimated`: the worker then fetches the
+  // pages within the hour and the turn is re-priced from them, which a priced row never is.
   if (id.startsWith("claude-")) {
     const listed = lookup(id, ["anthropic"], promptSize);
     if (listed) return { ...listed, cacheWrite5m: listed.cacheWrite ?? listed.input * 1.25,
-      cacheWrite1h: listed.input * 2, cacheRead: listed.cacheRead ?? null };
+      cacheWrite1h: listed.input * 2, cacheRead: listed.cacheRead ?? null, estimated: true };
   }
   return FALLBACK;
 }

@@ -190,9 +190,11 @@ export async function correctEstimatedCosts(provider, { transcripts = null } = {
   if (out.reread) out.priced = Math.max(0, before.rows - priceable().rows);
   // A refresh can bring a window as well as a price: a new model's turns were measured
   // against a guessed window, and a priced turn is never re-read for its cost. Each stored
-  // row is measured again from the request size it holds; a no-op once rows are right.
+  // row is measured again from the request size it holds; a no-op once rows are right. A
+  // store that could not be locked throws, so the correction is not recorded as done and
+  // runs again.
   if (typeof provider.repairStoredContext === "function") {
-    try { out.remeasured = await provider.repairStoredContext(stores); } catch {}
+    out.remeasured = await provider.repairStoredContext(stores);
   }
   return out;
 }

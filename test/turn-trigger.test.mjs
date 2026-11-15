@@ -155,3 +155,13 @@ test("each dashboard bundle carries the labeller, and stored Claude rows are rea
   const { REPAIR_EPOCH } = await import("../src/lib/scan-state.mjs");
   assert.ok(REPAIR_EPOCH >= 10);
 });
+
+test("a Claude row stored before rows named their vendor is given it on read, unless its metadata was off", () => {
+  const old = { provider: "claude", model: "claude-opus-4-7", cliVersion: "2.1.120", prompt: "typed" };
+  assert.equal(labelStoredRow(old).vendor, "anthropic");
+  assert.equal(labelStoredRow({ ...old, cliVersion: undefined }).vendor, undefined, "meta group off: left as stored");
+  for (const model of ["<synthetic>", "unknown", "gpt-5.5"]) assert.equal(labelStoredRow({ ...old, model }).vendor, undefined, model);
+  const both = labelStoredRow({ ...old, prompt: "<task-notification>\n<status>completed</status>\n</task-notification>" });
+  assert.equal(both.vendor, "anthropic");
+  assert.equal(both.synthetic, "task");
+});
