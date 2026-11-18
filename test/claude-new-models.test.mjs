@@ -179,3 +179,16 @@ test("review: a fast request over a long-prompt threshold is estimated, never bi
   assert.ok(c.total >= costOf("claude-chord-1", usage(100_001, 1_000)).total);
   assert.equal(costOf("claude-chord-1", usage(1_000, 1_000, 0, 0, { speed: "fast" })).source, "priced");
 });
+
+test("review: a turn holding any long Haiku 5.5 request carries revision 6, however its parts are summed", async () => {
+  const { addCost, zeroCost } = await import("../src/lib/pricing-core.mjs");
+  const short = costOf("claude-haiku-5-5", usage(1_000, 10));
+  const long = costOf("claude-haiku-5-5", usage(150_000, 10));
+  for (const parts of [[short, long], [long, short], [short, short, long]]) {
+    assert.equal(parts.reduce((a, c) => addCost(a, c), zeroCost()).supersedes, 6);
+  }
+  // A run's cost is summed into its turn the same way.
+  const run = addCost(zeroCost(), long);
+  assert.equal(addCost(addCost(zeroCost(), short), run).supersedes, 6);
+  assert.equal(addCost(addCost(zeroCost(), short), short).supersedes, undefined);
+});
