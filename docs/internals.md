@@ -953,8 +953,13 @@ does. A hand-back that arrives while the agent is still working is written as an
 a user entry, and stays part of that turn. The subagent another session asks for is an ordinary
 run: its sidecar names the Agent call, so it belongs to the turn that made it.
 
-No cost moves: the same messages are only split at one more point (on that machine, every Claude
-transcript re-read gave the same total to the micro-dollar). Repair epoch 10 re-reads Claude. A
+No cost moves: the same messages are only split at one more point. With the tokens group off
+there are no tokens to tell a split turn from the stored whole, so a re-read that ends a turn
+elsewhere or counts other requests is worked out again rather than keeping the whole turn's cost
+(`preserveComputedCost`); otherwise that work would be counted twice. Labels match only the exact
+forms Claude Code writes, a row that recorded its origin keeps it, and a command whose work was not
+recorded counts as a prompt. On that machine every Claude transcript re-read gave the same
+total to the micro-dollar. Repair epoch 10 re-reads Claude. A
 row whose transcript is gone is labelled when the dashboard loads it (`labelStoredRow`, by its
 `<task-notification>` text; a copy of `trigger.mjs` rides beside each viewer bundle; the same
 step gives a `claude-` row stored before rows named their vendor `vendor: "anthropic"`, where the

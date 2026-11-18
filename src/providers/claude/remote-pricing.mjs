@@ -88,9 +88,16 @@ export function parsePricingMarkdown(md) {
   const rates = {};
   const tiers = {};
   const fastRates = {};
+  // A long-prompt row counts only in the table its model's base row came from: the batch
+  // table repeats both Haiku rows at half price, and must never stand in for a missing one.
+  const baseSection = {};
+  let section = 0;
   let fast = false;
   for (const line of String(md || "").split("\n")) {
-    if (/^#{1,3}\s/.test(line)) fast = /^###\s+Fast mode pricing\s*$/i.test(line);
+    if (/^#{1,3}\s/.test(line)) {
+      fast = /^###\s+Fast mode pricing\s*$/i.test(line);
+      section++;
+    }
     if (line[0] !== "|") continue;
     const cells = line.split("|").map((c) => c.trim());
     if (fast) {
@@ -116,8 +123,12 @@ export function parsePricingMarkdown(md) {
     if (prices.length === 5 && prices.slice(1, 4).every((n) => n >= 0)) {
       [rate.cacheWrite5m, rate.cacheWrite1h, rate.cacheRead] = prices.slice(1, 4);
     }
-    if (over) (tiers[id] ||= []).push({ size: over, ...rate });
-    else rates[id] = rate;
+    if (over) {
+      if (baseSection[id] === section) (tiers[id] ||= []).push({ size: over, ...rate });
+    } else {
+      rates[id] = rate;
+      baseSection[id] = section;
+    }
   }
   for (const [id, list] of Object.entries(tiers)) {
     if (rates[id]) rates[id].tiers = list.sort((a, b) => a.size - b.size);

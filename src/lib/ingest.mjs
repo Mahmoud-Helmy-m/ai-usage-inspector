@@ -43,7 +43,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 45: bundles carry the Claude page parser that reads fast, long-prompt and All-models windows.
 // 46: rows stored before rows named their vendor show it (anthropic for claude- models).
 // 47: slash commands with no model work, command output and interruptions labelled; model facts.
-export const VIEWER_VERSION = "47";
+// 48: stricter command/interruption labels, recorded origins kept, dated ids find model facts.
+export const VIEWER_VERSION = "48";
 
 // A project gets viewer/ and nothing else — no src/ tree beside it — so the
 // modules the bundled dashboard imports are copied in next to it, under the

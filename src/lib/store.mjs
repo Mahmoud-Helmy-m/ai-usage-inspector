@@ -318,6 +318,14 @@ function preserveComputedCost(next, previous, preserveRuns = true) {
   // its work, or a position an older parser gave to a different turn — so it is
   // worked out again instead of being carried forward.
   if (previous.usage && next.usage && !sameTokens(previous.usage, next.usage)) return next;
+  // With the tokens group off there are no tokens to compare, so the turn's extent is the
+  // evidence: a re-read that ends it elsewhere or counts other requests is not the turn the
+  // stored figure was worked out for. A message from another agent now opening its own turn
+  // splits one stored turn in two; keeping the whole one's cost beside the new half's counted
+  // that work twice.
+  const differs = (a, b) => a != null && b != null && a !== b;
+  if (!(previous.usage && next.usage)
+      && (differs(previous.endTs, next.endTs) || differs(previous.counts?.apiCalls, next.counts?.apiCalls))) return next;
   return preserved();
 }
 

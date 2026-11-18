@@ -203,3 +203,43 @@ test("stored command and interruption rows are labelled on read by whether they 
   assert.equal(labelStoredRow(row("why is <command-name>/compact</command-name> in my log?", 0)).synthetic, undefined, "a prompt quoting the markup");
   assert.equal(labelStoredRow(row("see [Request interrupted by user] above", 0)).synthetic, undefined);
 });
+
+// Read-only Codex review of 2.12.0, each finding reproduced as written.
+test("review: a turn split at a hand-back keeps no stale whole-turn cost when tokens are not recorded", async (t) => {
+  const { upsertSession } = await import("../src/lib/store.mjs");
+  const { applyFieldSelection } = await import("../src/lib/config.mjs");
+  const strip = (rows) => rows.map((r) => applyFieldSelection(r, { tokens: false }));
+  const entries = [
+    user("2026-10-12T10:00:00.000Z", "look into it", { origin: { kind: "human" } }),
+    asst("2026-10-12T10:00:01.000Z", "m1", undefined, usage(1_000_000, 0)),
+    handback("2026-10-12T11:00:00.000Z", "a8a2316997a218297"),
+    asst("2026-10-12T11:00:02.000Z", "m2", undefined, usage(1_000_000, 0)),
+  ];
+  const folded = buildTurns(transcript(t, entries.map((e) => (e.isMeta ? { ...e, origin: undefined, turnOrigin: undefined } : e))));
+  const split = buildTurns(transcript(t, entries));
+  const store = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ai-usage-split-")), "usage.ndjson");
+  t.after(() => fs.rmSync(path.dirname(store), { recursive: true, force: true }));
+  await upsertSession(store, "sess-1", strip(folded));
+  await upsertSession(store, "sess-1", strip(split));
+  const rows = fs.readFileSync(store, "utf8").trim().split("\n").map(JSON.parse);
+  const stored = rows.reduce((a, r) => a + r.cost.total, 0);
+  assert.equal(rows.length, 2);
+  assert.ok(Math.abs(stored - total(folded)) < 1e-9, `${stored} stored for a turn that cost ${total(folded)}`);
+});
+
+test("review: missing counts are not evidence that a command did no work", () => {
+  const skill = { provider: "claude", prompt: SKILL, cost: { total: 0.4 }, usage: { input: 900, output: 80 } };
+  assert.equal(labelStoredRow(skill).synthetic, undefined, "counts off, but cost and tokens show work");
+  assert.equal(labelStoredRow({ provider: "claude", prompt: SKILL }).synthetic, undefined, "nothing recorded: unknown, so a prompt");
+  assert.equal(labelStoredRow({ provider: "claude", prompt: SKILL, cost: { total: 0 } }).synthetic, "command");
+});
+
+test("review: only the exact generated forms are labelled, and a recorded origin is kept", () => {
+  const typed = (prompt, extra = {}) => labelStoredRow({ provider: "claude", prompt, counts: { apiCalls: 0 }, ...extra });
+  assert.equal(typed("[Request interrupted by user] What does this error mean?").synthetic, undefined);
+  assert.equal(typed("<command-name> is an XML element. Explain it.").synthetic, undefined);
+  assert.equal(typed("<local-command-stdout> is what tag?").synthetic, undefined);
+  assert.equal(typed("<task-notification> what is this tag?").synthetic, undefined);
+  const voice = typed("<task-notification>\n<status>completed</status>\n</task-notification>", { trigger: { kind: "voice" } });
+  assert.equal(voice.synthetic, undefined, "the origin recorded at ingestion wins");
+});

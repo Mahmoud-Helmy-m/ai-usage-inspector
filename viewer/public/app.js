@@ -1592,7 +1592,7 @@ async function loadModelFacts() {
   return modelFacts;
 }
 function modelFactsLine(model, facts) {
-  const f = facts && facts[String(model || "").toLowerCase().replace(/-d{8}$/, "")];
+  const f = facts && facts[String(model || "").toLowerCase().replace(/-\d{8}$/, "")];
   if (!f) return "";
   // As the page writes them: 1M, 128K.
   const limit = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(2)}M` : `${+(n / 1e3).toFixed(1)}K`);

@@ -143,3 +143,39 @@ test("the models page also gives each model's max output, and the latest models'
   assert.deepEqual(facts["claude-mythos-5-2"], { window: 1_000_000, maxOutput: 128_000 }, "the All models table has no cutoff");
   assert.deepEqual(facts["claude-opus-4-5"], { window: 200_000, maxOutput: 64_000 });
 });
+
+// Read-only Codex review of 2.12.0, each finding reproduced as written.
+test("review: a batch long-prompt row never stands in for a missing standard one", () => {
+  const without = PRICING.split("\n").filter((l, i, all) => !(l.includes("(for prompts over 100,000 tokens)")
+    && all.slice(0, i).findLastIndex((h) => /^#{1,3}\s/.test(h)) === all.findIndex((h) => /^## Model pricing/.test(h)))).join("\n");
+  assert.equal(parsePricingMarkdown(without)["claude-haiku-5-5"].tiers, undefined);
+  assert.equal(parsePricingMarkdown(PRICING)["claude-haiku-5-5"].tiers[0].input, 0.5);
+});
+
+test("review: revision 6 re-prices only first-party Haiku 5.5 requests over the threshold", () => {
+  assert.equal(costOf("claude-haiku-5-5", usage(1_000, 10)).supersedes, undefined, "a short request was priced right");
+  assert.equal(costOf("claude-haiku-5-5", usage(100_001, 10)).supersedes, 6);
+  assert.equal(costOf("us.anthropic.claude-haiku-5-5-v1:0", usage(100_001, 10)).supersedes, undefined, "Bedrock bills its own rates");
+});
+
+test("review: a window learned before any price keeps models.dev's price", (t) => {
+  const file = modelsdev.CACHE_FILE;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ rates: modelsdev.parseModelsDev({ anthropic: { models: { "claude-verse-3": {
+    cost: { input: 1, output: 5 }, limit: { context: 200_000 } } } } }), fetchedAt: Date.now() }));
+  const at = new Date(Date.now() + 9_000);
+  fs.utimesSync(file, at, at);
+  t.after(() => fs.rmSync(file, { force: true }));
+  applyRemoteRates(null, { "claude-verse-3": 1_000_000 });
+  const info = modelInfo("claude-verse-3");
+  assert.deepEqual([info.input, info.output, info.contextMax, info.estimated], [1, 5, 1_000_000, true]);
+});
+
+test("review: a fast request over a long-prompt threshold is estimated, never billed at the base fast rate", () => {
+  applyRemoteRates({ "claude-chord-1": { input: 1, output: 5, fast: { input: 2, output: 10 },
+    tiers: [{ size: 100_000, input: 5, output: 25 }] } }, { "claude-chord-1": 1_000_000 });
+  const c = costOf("claude-chord-1", usage(100_001, 1_000, 0, 0, { speed: "fast" }));
+  assert.equal(c.source, "estimated");
+  assert.ok(c.total >= costOf("claude-chord-1", usage(100_001, 1_000)).total);
+  assert.equal(costOf("claude-chord-1", usage(1_000, 1_000, 0, 0, { speed: "fast" })).source, "priced");
+});

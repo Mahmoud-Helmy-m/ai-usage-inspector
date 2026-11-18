@@ -35,6 +35,15 @@ const CORRECTED_IN = {
 
 export { zeroCost, addCost };
 
+// The revision that corrected this request's price, if one did. Revision 6 corrected only
+// first-party Haiku 5.5 requests over its long-prompt threshold: a shorter one, or one billed
+// by Bedrock or Vertex at their own rates, was priced right and keeps what it cost.
+function correctedIn(modelId, rates) {
+  const revision = CORRECTED_IN[normalize(modelId)];
+  if (revision === 6 && (platformOf(modelId) || !rates.tier)) return null;
+  return revision || null;
+}
+
 // Per-MTok rates. Cache prices follow input by the standard multipliers unless a
 // model publishes its own: Fable 5.1 and Mythos 5.1 price cache hits at 0.025x.
 // `windowKnown` says whether contextMax is the model's real window or a guess.
@@ -197,19 +206,21 @@ export function modelInfo(modelId, promptSize = 0) {
       ...(platform ? { contextMax: standard?.contextMax || null, windowKnown: !!standard?.windowKnown } : {}) };
   }
   const own = OVERRIDES[id] || TABLE[id];
-  if (own) return withTier(own, promptSize);
-  // A Claude model Anthropic's pages have not given this version yet (they are fetched at
-  // most every 12 hours, or within the hour once a guessed model is seen): models.dev's
+  if (own && !own.estimated) return withTier(own, promptSize);
+  // A Claude model Anthropic's pages have not priced for this version yet (they are fetched
+  // at most every 12 hours, or within the hour once a guessed model is seen): models.dev's
   // listing for Anthropic, which carries the price, cache prices, tiers and window, before
-  // the guess. Its single cache-write price is the 5m one; 1h writes are 2x input. It is
-  // still not Anthropic's own figure, so it stays `estimated`: the worker then fetches the
-  // pages within the hour and the turn is re-priced from them, which a priced row never is.
-  if (id.startsWith("claude-")) {
-    const listed = lookup(id, ["anthropic"], promptSize);
-    if (listed) return { ...listed, cacheWrite5m: listed.cacheWrite ?? listed.input * 1.25,
-      cacheWrite1h: listed.input * 2, cacheRead: listed.cacheRead ?? null, estimated: true };
+  // the guess — also when the models page already gave its window, which leaves the rates a
+  // guess. Its single cache-write price is the 5m one; 1h writes are 2x input. It is still
+  // not Anthropic's own figure, so it stays `estimated`: the worker then fetches the pages
+  // within the hour and the turn is re-priced from them, which a priced row never is.
+  const listed = id.startsWith("claude-") ? lookup(id, ["anthropic"], promptSize) : null;
+  if (listed) {
+    return { ...listed, cacheWrite5m: listed.cacheWrite ?? listed.input * 1.25,
+      cacheWrite1h: listed.input * 2, cacheRead: listed.cacheRead ?? null, estimated: true,
+      ...(own ? { contextMax: own.contextMax, windowKnown: own.windowKnown } : {}) };
   }
-  return FALLBACK;
+  return own ? withTier(own, promptSize) : FALLBACK;
 }
 
 /** Whether a model is priced from a real rate — Anthropic's, fetched, or z.ai's — rather than a guess. */
@@ -251,13 +262,15 @@ export function costOf(modelId, usage, { endpoint = null } = {}) {
     + (usage.cache_creation_input_tokens ?? ((usage.cache_creation?.ephemeral_5m_input_tokens || 0) + (usage.cache_creation?.ephemeral_1h_input_tokens || 0)));
   let r = modelInfo(modelId, promptSize);
   const fast = usage.speed === "fast" && !platformOf(modelId);
-  const fastPriced = fast && r.fast && r.input > 0;
+  // No model publishes a fast price for prompts over a long-prompt threshold; billing such a
+  // request at the base fast rate would undercut the tier, so it stays a cautious estimate.
+  const fastPriced = fast && r.fast && r.input > 0 && !r.tier;
   if (fastPriced) {
     // Preserve each model's published cache ratios, including Opus 5.5's 0.05x hit.
     const scale = r.fast.input / r.input;
     r = { ...r, ...r.fast, cacheWrite5m: r.cacheWrite5m * scale,
       cacheWrite1h: r.cacheWrite1h * scale, cacheRead: r.cacheRead * scale };
-  } else if (fast && !r.fastStandard) r = { ...r, estimated: true };
+  } else if (fast && (!r.fastStandard || r.tier)) r = { ...r, estimated: true };
   const cc = usage.cache_creation || {};
   // If no breakdown, treat all cache_creation as 5m (the common case).
   const c1h = cc.ephemeral_1h_input_tokens || 0;
@@ -295,7 +308,7 @@ export function costOf(modelId, usage, { endpoint = null } = {}) {
     // wrongly; the store takes the new label when the amount is unchanged (see store.mjs).
     ...(tokens === 0 ? { relabels: 4 } : {}),
     ...(isGlm(modelId) && zaiModelInfo(modelId) ? { supersedes: 3 } : {}),
-    ...(CORRECTED_IN[normalize(modelId)] ? { supersedes: CORRECTED_IN[normalize(modelId)] } : {}),
+    ...(correctedIn(modelId, r) ? { supersedes: correctedIn(modelId, r) } : {}),
     ...(fastPriced ? { supersedes: 5 } : {}),
   };
 }

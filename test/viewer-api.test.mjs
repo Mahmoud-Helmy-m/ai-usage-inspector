@@ -1476,3 +1476,8 @@ test("/api/models serves what Anthropic's models page says of each model, from t
   assert.match(app, /const modelLine = modelFactsLine\(e\.model, facts\);/);
   assert.match(app, /command: "command", interrupted: "interruption"/);
 });
+
+test("review: the detail panel finds model facts for dated ids", () => {
+  const app = fs.readFileSync(path.join(path.dirname(SERVER), "public", "app.js"), "utf8");
+  assert.ok(app.includes(String.raw`facts[String(model || "").toLowerCase().replace(/-\d{8}$/, "")]`));
+});

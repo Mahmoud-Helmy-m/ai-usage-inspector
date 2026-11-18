@@ -34,7 +34,11 @@ export function taskSummary(text) {
 // Only the fields that are known.
 const compact = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
 
-export const isTaskText = (text) => String(text || "").trimStart().startsWith(TASK_PREFIX);
+// The whole generated form, not just its opening: a typed prompt that quotes the tag stays typed.
+export const isTaskText = (text) => {
+  const t = String(text || "").trim();
+  return t.startsWith(TASK_PREFIX) && t.includes("</task-notification>");
+};
 
 /**
  * Why a transcript entry starts a turn: null for a typed prompt, else
@@ -68,9 +72,11 @@ export function entryTrigger(e) {
 //    request and stays a prompt; one that did no model work (/compact, /clear, /model) is not.
 //  - "<local-command-stdout>Compacted</local-command-stdout>": a local command's output.
 //  - "[Request interrupted by user]": written when the user stops a turn.
-const COMMAND = /^\s*<command-(?:name|message)>/;
-const LOCAL_COMMAND = /^\s*<local-command-/;
-const INTERRUPTED = /^\s*\[Request interrupted\b/;
+// Each only in the exact form Claude Code writes, so a typed prompt that starts with the same
+// words ("[Request interrupted by user] what does this mean?") is still a prompt.
+const COMMAND = /^\s*<command-(name|message)>[^<]*<\/command-\1>/;
+const LOCAL_COMMAND = /^\s*<local-command-(stdout|stderr)>[\s\S]*<\/local-command-\1>\s*$/;
+const INTERRUPTED = /^\s*\[Request interrupted by user(?: for tool use)?\]\s*$/;
 
 /** "/grill-me plan a comparison app": a slash command's own line, or null. */
 export function commandLine(text) {
@@ -86,14 +92,31 @@ export function commandLine(text) {
 
 /**
  * Why a turn that no entry origin explains is still not a typed request, from its text and
- * whether the model did any work in it: { kind: "command", name? } | { kind: "interrupted" } | null.
+ * whether the model did any work in it — true, false, or null when that is not known (a row
+ * stored with its counts and tokens off): { kind: "command", name? } | { kind: "interrupted" }
+ * | null. A slash command is a request unless it is known that the model did nothing for it.
  */
 export function textTrigger(text, worked) {
   const t = String(text || "");
   if (INTERRUPTED.test(t)) return { kind: "interrupted" };
   if (LOCAL_COMMAND.test(t)) return { kind: "command" };
-  if (COMMAND.test(t) && !worked) return compact({ kind: "command", name: commandLine(t)?.split(" ")[0] || null });
+  if (COMMAND.test(t) && worked === false) return compact({ kind: "command", name: commandLine(t)?.split(" ")[0] || null });
   return null;
+}
+
+// Whether a stored row's model did any work: true or false where its counts, tokens or cost say
+// so, null where none was recorded.
+function storedWork(row) {
+  const tokens = row.usage && typeof row.usage === "object"
+    ? Object.values(row.usage).reduce((a, v) => a + (typeof v === "number" ? v : 0), 0) : null;
+  const evidence = [
+    typeof row.counts?.apiCalls === "number" ? row.counts.apiCalls > 0 : null,
+    Array.isArray(row.subagents) ? row.subagents.length > 0 : null,
+    tokens === null ? null : tokens > 0,
+    typeof row.cost?.total === "number" ? row.cost.total > 0 : null,
+  ];
+  if (evidence.includes(true)) return true;
+  return evidence.includes(false) ? false : null;
 }
 
 /** The kinds that are not counted as prompts: nobody typed a request to the model. */
@@ -141,11 +164,11 @@ export function promptLabel(row) {
 export function labelStoredRow(row) {
   if (!row || (row.provider && row.provider !== "claude")) return row;
   let next = row;
-  if (!row.synthetic && isTaskText(row.prompt)) {
+  // A row that recorded why it started (an origin this version may not know) keeps that.
+  if (!row.synthetic && !row.trigger && isTaskText(row.prompt)) {
     next = { ...next, synthetic: "task", trigger: compact({ kind: "task", status: taskStatus(row.prompt) }) };
-  } else if (!row.synthetic) {
-    const worked = (row.counts?.apiCalls || 0) > 0 || (Array.isArray(row.subagents) && row.subagents.length > 0);
-    const trigger = textTrigger(row.prompt, worked);
+  } else if (!row.synthetic && !row.trigger) {
+    const trigger = textTrigger(row.prompt, storedWork(row));
     if (trigger) next = { ...next, synthetic: trigger.kind, trigger };
   }
   if (!row.vendor && row.cliVersion && /^claude-[a-z]/i.test(String(row.model || ""))) next = { ...next, vendor: "anthropic" };
