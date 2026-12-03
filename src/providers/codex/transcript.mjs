@@ -107,6 +107,18 @@ function isUserMessage(c) {
 function isUserEvent(c) {
   return c.top === "event_msg" && c.sub === "user_message";
 }
+// Codex 0.171+ no longer writes user_message; the submitted prompt is the completed
+// UserMessage item instead.
+function isUserItem(c) {
+  return c.top === "event_msg" && c.sub === "item_completed"
+    && Boolean(c.body.item) && c.body.item.type === "UserMessage";
+}
+// Context Codex itself sends in the user role: AGENTS.md, the environment, user instructions.
+// Only the oldest rollouts, with neither user event, need it told apart from a prompt.
+const SYNTHETIC_USER = /^\s*(# AGENTS\.md instructions|<environment_context>|<user_instructions>)/;
+function isTypedUserMessage(c) {
+  return isUserMessage(c) && !SYNTHETIC_USER.test(contentText(c.body.content));
+}
 function isAssistantMessage(c) {
   return (c.sub === "message" || c.top === "message") && c.role === "assistant";
 }
@@ -137,6 +149,7 @@ function contentText(content) {
 
 function userText(c) {
   if (isUserEvent(c)) return typeof c.body.message === "string" ? c.body.message : "";
+  if (isUserItem(c)) return contentText(c.body.item.content);
   return contentText(c.body.content);
 }
 
@@ -266,8 +279,11 @@ export function buildTurns(rolloutPath, opts = {}) {
   // Modern Codex rollouts emit the real submitted prompt as
   // event_msg/user_message. response_item/user also contains synthetic
   // environment, policy, and approval-review context, which must not become
-  // dashboard turns. Fall back to response_item/user for older rollouts.
-  const hasUserEvents = recs.some(isUserEvent);
+  // dashboard turns. Codex 0.171+ writes a completed UserMessage item instead of
+  // user_message. Fall back to response_item/user for the oldest rollouts.
+  const isPrompt = recs.some(isUserEvent) ? isUserEvent
+    : recs.some(isUserItem) ? isUserItem
+    : isTypedUserMessage;
   const catalog = skillCatalog(recs);
   const spawnCalls = new Set();
 
@@ -308,7 +324,7 @@ export function buildTurns(rolloutPath, opts = {}) {
       pendingTurnId = c.body.turn_id || null;
       continue;
     }
-    if ((hasUserEvents && isUserEvent(c)) || (!hasUserEvents && isUserMessage(c))) {
+    if (isPrompt(c)) {
       openTurn(c);
       pendingTurnId = null;
       continue;

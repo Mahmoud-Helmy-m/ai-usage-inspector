@@ -434,14 +434,18 @@ test("agy: the worker refreshes Claude's rates for agy's Claude guesses even wit
 
 test("agy: an upgrade asks for agy's whole history once; a fresh install does not", async (t) => {
   const { recordInstall, repairDue, REPAIR_EPOCH } = await import("../src/lib/scan-state.mjs");
-  assert.equal(REPAIR_EPOCH, 11);
+  assert.equal(REPAIR_EPOCH, 12);
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ai-usage-agy-scan-")), "scan.json");
   t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
   fs.writeFileSync(file, JSON.stringify({ schema: 1, installedRepairEpoch: 10, providers: {} }));
   await recordInstall({ file, upgrading: true, providerIds: ["claude", "antigravity", "codex"] });
-  assert.equal(repairDue("antigravity", { file }), 11);
-  assert.equal(repairDue("claude", { file }), null, "Claude's epoch-10 repair is not repeated");
-  assert.equal(repairDue("codex", { file }), null);
+  assert.equal(repairDue("antigravity", { file }), 12);
+  const after11 = file + ".11";
+  fs.writeFileSync(after11, JSON.stringify({ schema: 1, installedRepairEpoch: 11, providers: {} }));
+  await recordInstall({ file: after11, upgrading: true, providerIds: ["claude", "antigravity", "codex"] });
+  assert.equal(repairDue("antigravity", { file: after11 }), null, "agy's epoch-11 import is not repeated");
+  assert.equal(repairDue("claude", { file: after11 }), 12);
+  assert.equal(repairDue("codex", { file: after11 }), 12);
   const fresh = file + ".fresh";
   await recordInstall({ file: fresh, upgrading: false, providerIds: ["antigravity"] });
   assert.equal(repairDue("antigravity", { file: fresh }), null);

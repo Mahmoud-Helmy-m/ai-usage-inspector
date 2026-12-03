@@ -445,6 +445,13 @@ export function buildTurns(transcriptPath, opts = {}) {
       titles.set(e.sessionId || fileSession, e.aiTitle.trim() || null);
     } else if (opensTurn(e)) {
       if (e.uuid && opened.has(e.uuid)) continue;
+      // Claude Code may compact the conversation the moment a prompt is sent, before any
+      // reply. The summary it writes then carries that prompt's promptId, and everything
+      // after it answers that prompt: the work is the prompt's, not a turn of its own.
+      // (A compaction after replies began opens a turn, labelled as not typed.)
+      if (e.isCompactSummary && cur && !cur.main.length && e.promptId && cur.promptId === e.promptId) {
+        continue;
+      }
       if (e.uuid) opened.add(e.uuid);
       cur = {
         promptEntry: e,

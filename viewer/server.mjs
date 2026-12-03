@@ -209,6 +209,8 @@ function loadEvents() {
         const event = JSON.parse(s);
         // A task notification stored as a typed prompt, its transcript since deleted, is
         // labelled here the way a fresh read labels it.
+        // Codex context an older version stored as a prompt, with no work in it, is left out.
+        if (TRIGGER && TRIGGER.isCodexContextRow && TRIGGER.isCodexContextRow(event)) continue;
         if (!tombstones.has(STORE.tombstoneKey(event))) events.push(TRIGGER ? TRIGGER.labelStoredRow(event) : event);
       } catch {}
     }

@@ -31,11 +31,13 @@ export const SCAN_STATUSES = new Set(["ok", "locked", "unsupported-schema", "mis
 //     writes as "$N USD / MTok" (2.12.0).
 // 11: the Antigravity CLI is read for the first time; an upgrade imports its whole history
 //     once, rather than only the last day (2.13.0).
-export const REPAIR_EPOCH = 11;
+// 12: Codex 0.171 rollouts no longer stored AGENTS.md and environment context as prompts,
+//     and a Claude prompt compacted before its first reply keeps its work (2.13.0).
+export const REPAIR_EPOCH = 12;
 
 // Which agents' stored rows each epoch's changes touch. Epochs before this map
 // existed touched every provider, so a missing entry repairs them all.
-const REPAIR_PROVIDERS_BY_EPOCH = Object.freeze({ 4: ["opencode"], 5: ["opencode", "cline", "roo", "kilo"], 6: ["claude", "opencode", "cline", "roo", "kilo", "cursor"], 7: ["codex"], 8: ["claude", "codex"], 9: ["claude"], 10: ["claude"], 11: ["antigravity"] });
+const REPAIR_PROVIDERS_BY_EPOCH = Object.freeze({ 4: ["opencode"], 5: ["opencode", "cline", "roo", "kilo"], 6: ["claude", "opencode", "cline", "roo", "kilo", "cursor"], 7: ["codex"], 8: ["claude", "codex"], 9: ["claude"], 10: ["claude"], 11: ["antigravity"], 12: ["claude", "codex"] });
 
 // A repair covers the rows one destination holds: each project's own files, or
 // the pooled copy in an aggregate AI_USAGE_DIR. Settling one says nothing about

@@ -46,7 +46,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 48: stricter command/interruption labels, recorded origins kept, dated ids find model facts.
 // 49: the Antigravity CLI as an agent (colour, order, nested subagent sessions); estimated costs
 //     outside Cursor no longer explained as Cursor's.
-export const VIEWER_VERSION = "49";
+// 50: Codex context an older version stored as a prompt (AGENTS.md, environment) is left out.
+export const VIEWER_VERSION = "50";
 
 // A project gets viewer/ and nothing else — no src/ tree beside it — so the
 // modules the bundled dashboard imports are copied in next to it, under the

@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { withoutSqliteWarning } from "../../lib/sqlite.mjs";
 import { normalizeServiceTier } from "../../lib/hook-pricing.mjs";
 
 export const logsFile = () => path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "logs_2.sqlite");
@@ -31,7 +32,7 @@ function open(file) {
   try {
     if (!fs.existsSync(file)) return null;
     // Synchronous on purpose: rollouts are parsed synchronously. Node < 22.5 has no sqlite.
-    const sqlite = process.getBuiltinModule?.("node:sqlite");
+    const sqlite = withoutSqliteWarning(() => process.getBuiltinModule?.("node:sqlite"));
     if (sqlite) db = new sqlite.DatabaseSync(file, { readOnly: true });
   } catch { db = null; }
   return db;

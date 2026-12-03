@@ -174,3 +174,19 @@ export function labelStoredRow(row) {
   if (!row.vendor && row.cliVersion && /^claude-[a-z]/i.test(String(row.model || ""))) next = { ...next, vendor: "anthropic" };
   return next;
 }
+
+// Context Codex sends in the user role (AGENTS.md, the environment, user instructions).
+// Codex 0.171 stopped writing the event that marked real prompts, so older versions of this
+// tool stored each such block as a prompt of its own, with no work in it.
+const CODEX_CONTEXT = /^\s*(# AGENTS\.md instructions|<environment_context>|<user_instructions>)/;
+
+/**
+ * A stored Codex row that is only that context: no request, no tokens, no cost. A re-read
+ * drops it; this reaches rows whose rollout is gone. A row with any work is never matched.
+ */
+export function isCodexContextRow(row) {
+  if (!row || row.provider !== "codex" || !CODEX_CONTEXT.test(String(row.prompt || ""))) return false;
+  const usage = row.usage || {};
+  const tokens = Object.values(usage).reduce((n, v) => n + (Number(v) || 0), 0);
+  return !(row.counts && row.counts.apiCalls) && tokens === 0 && !(row.cost && row.cost.total);
+}

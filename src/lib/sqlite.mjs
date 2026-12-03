@@ -10,10 +10,36 @@ export function nodeSupported() {
   return maj > 22 || (maj === 22 && min >= 5);
 }
 
+/**
+ * Run `load` (which loads node:sqlite) without Node's "SQLite is an experimental feature"
+ * warning. Node prints it to stderr the first time the module loads; it is Node's notice,
+ * not ours, and it landed in the middle of installer and sync output. Every other warning
+ * still goes through. Works for a sync loader and a promise.
+ */
+export function withoutSqliteWarning(load) {
+  const emit = process.emitWarning;
+  process.emitWarning = function (warning, ...rest) {
+    const text = typeof warning === "string" ? warning : warning && warning.message;
+    if (/SQLite is an experimental feature/i.test(String(text || ""))) return;
+    return emit.call(this, warning, ...rest);
+  };
+  const restore = () => { process.emitWarning = emit; };
+  let out;
+  try {
+    out = load();
+  } catch (err) {
+    restore();
+    throw err;
+  }
+  if (out && typeof out.then === "function") return out.finally(restore);
+  restore();
+  return out;
+}
+
 let sqliteMod = null;
 async function sqlite() {
   if (sqliteMod === null) {
-    try { sqliteMod = await import("node:sqlite"); } catch { sqliteMod = false; }
+    try { sqliteMod = await withoutSqliteWarning(() => import("node:sqlite")); } catch { sqliteMod = false; }
   }
   return sqliteMod || null;
 }
