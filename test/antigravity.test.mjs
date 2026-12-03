@@ -348,7 +348,7 @@ test("agy hook: install adds one named Stop hook and keeps the user's own; unins
   assert.deepEqual(hooks["lint-checker"], mine["lint-checker"]);
   const stop = hooks["ai-usage-inspector"].Stop;
   assert.equal(stop.length, 1);
-  assert.match(stop[0].command, /record\.mjs" --provider antigravity$/);
+  assert.match(stop[0].command, /record\.mjs"? --provider antigravity$/);
   assert.equal(agy.uninstall().removed, 1);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), mine);
   assert.equal(agy.uninstall().removed, 0);
@@ -493,4 +493,16 @@ test("agy review: an empty hooks.json with whitespace is valid, and gets the hoo
   fs.writeFileSync(file, "[1, 2]");
   assert.equal(agy.install({ appPath: "/app" }).action, "unreadable", "an array is not a hooks file");
   assert.equal(agy.uninstall().removed, 0);
+});
+
+// A real agy run on Windows: agy hands the command to cmd /c with its quotes escaped, and node
+// was given `...\config\"C:\...\record.mjs"` — so the Windows command carries no quotes at all.
+test("agy hook: on Windows the recorder is named relative to hooks.json, with no quotes", () => {
+  const cmd = agy.hookCmd(String.raw`C:\Users\Jane Doe\.ai-usage-inspector\app`, String.raw`C:\Users\Jane Doe\.gemini\config\hooks.json`, "win32");
+  assert.equal(cmd, "node ../../.ai-usage-inspector/app/src/record.mjs --provider antigravity");
+  assert.doesNotMatch(cmd, /"/);
+  const other = agy.hookCmd(String.raw`D:\apps\aui\app`, String.raw`C:\Users\jane\.gemini\config\hooks.json`, "win32");
+  assert.equal(other, "node D:/apps/aui/app/src/record.mjs --provider antigravity", "another drive: absolute, still unquoted");
+  assert.equal(agy.hookCmd("/home/jane/.ai-usage-inspector/app", "/home/jane/.gemini/config/hooks.json", "linux"),
+    'node "/home/jane/.ai-usage-inspector/app/src/record.mjs" --provider antigravity', "sh -c honours quotes");
 });
