@@ -33,6 +33,7 @@ export async function withFileLock(file, fn) {
   const token = `${process.pid}:${randomUUID()}`;
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   let fd = null;
+  let refused = null;
 
   while (true) {
     try {
@@ -46,9 +47,11 @@ export async function withFileLock(file, fn) {
       }
       // On Windows a lock file that another process is deleting (or reading at that moment)
       // cannot be created until the delete completes. Node < 22 reports that as EPERM, not
-      // EEXIST: the lock is busy, so wait for it like any other holder.
+      // EEXIST: the lock is busy, so wait for it like any other holder. A delete completes
+      // within moments; one still refused at the deadline is a real permission error.
       const busy = process.platform === "win32" && (err.code === "EPERM" || err.code === "EACCES");
       if (err.code !== "EEXIST" && !busy) throw err;
+      refused = busy ? err : null;
 
       // Read owner before considering a steal, then re-read immediately before
       // removal. A replaced lock has a different token and is left untouched.
@@ -62,7 +65,10 @@ export async function withFileLock(file, fn) {
       } catch {
         continue; // lock vanished -- retry
       }
-      if (Date.now() > deadline) return false;
+      if (Date.now() > deadline) {
+        if (refused) throw refused;
+        return false;
+      }
       await sleep(LOCK_RETRY_MS);
     }
   }

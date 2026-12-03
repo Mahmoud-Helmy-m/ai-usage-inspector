@@ -145,6 +145,8 @@ test("agy hook on Windows: a home on a network share uses absolute paths; `!` ne
   assert.equal(agy.hookCmd(String.raw`D:\My Apps\app`, hooks, "win32"),
     "node //server/share/home/.gemini/config/ai-usage-inspector-hook.mjs --provider antigravity",
     "the launcher named in full, since cmd starts outside the share");
+  assert.equal(agy.hookCmd(String.raw`\\?\C:\Users\jane\.ai-usage-inspector\app`, String.raw`\\?\C:\Users\jane\.gemini\config\hooks.json`, "win32"),
+    "node ../../.ai-usage-inspector/app/src/record.mjs --provider antigravity", "a long-path prefix is local, not a share");
   assert.equal(agy.hookCmd(String.raw`D:\apps!NAME!\app`, String.raw`C:\Users\jane\.gemini\config\hooks.json`, "win32"),
     "node ai-usage-inspector-hook.mjs --provider antigravity");
 });

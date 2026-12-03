@@ -101,7 +101,8 @@ export function hookCmd(appPath, hooksPath = hooksFile(), platform = process.pla
     const slashes = (p) => p.replace(/\\/g, "/");
     // cmd cannot start in a network share (\\server\share): it starts in the Windows folder
     // instead, so a home there needs absolute paths. (One that also needs quoting cannot work.)
-    const share = /^[\\/]{2}/.test(dir);
+    // (Not \\?\ or \\.\, the long-path and device prefixes of local paths.)
+    const share = /^[\\/]{2}(?![?.][\\/])/.test(dir);
     if (!share) {
       const rel = slashes(path.win32.relative(dir, record));
       if (rel && !UNQUOTABLE.test(rel) && !path.win32.isAbsolute(rel)) return `node ${rel} --provider ${id}`;

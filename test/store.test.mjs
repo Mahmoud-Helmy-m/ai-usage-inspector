@@ -157,6 +157,20 @@ test("a lock that is still being deleted is waited for, not an error", async () 
   }
 });
 
+// A lock that can never be created (no permission) must surface as an error, not read as
+// "another process holds it": sync would report a skipped scan and exit 0.
+test("a lock the folder always refuses is an error, not a busy lock", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-usage-denied-lock-"));
+  const file = path.join(dir, "guard");
+  const open = fs.openSync;
+  t.after(() => { fs.openSync = open; fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.openSync = (p, ...args) => {
+    if (p === `${file}.lock`) throw Object.assign(new Error("denied"), { code: "EACCES" });
+    return open(p, ...args);
+  };
+  await assert.rejects(withFileLock(file, () => "acquired"), { code: "EACCES" });
+});
+
 test("owner-token cleanup does not unlink a replacement lock", { skip: !canReplaceOpenFile() && "this platform cannot replace an open file" }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-usage-lock-"));
   const file = path.join(dir, "guard");
