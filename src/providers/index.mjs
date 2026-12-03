@@ -6,6 +6,7 @@ import * as codex from "./codex/index.mjs";
 import * as cursor from "./cursor/index.mjs";
 import * as opencode from "./opencode/index.mjs";
 import { cline, roo, kilo } from "./clinefamily/index.mjs";
+import * as antigravity from "./antigravity/index.mjs";
 
 const PROVIDERS = {
   [claude.id]: claude,
@@ -15,6 +16,7 @@ const PROVIDERS = {
   [cline.id]: cline,
   [roo.id]: roo,
   [kilo.id]: kilo,
+  [antigravity.id]: antigravity,
 };
 
 export function getProvider(id) {

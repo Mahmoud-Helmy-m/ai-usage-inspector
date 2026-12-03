@@ -286,6 +286,7 @@ const GLOBAL_HOOK_FILES = [
   path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml"),
   path.join(os.homedir(), ".cursor", "hooks.json"),
   path.join(os.homedir(), ".config", "opencode", "plugins", "ai-usage-inspector.js"),
+  path.join(os.homedir(), ".gemini", "config", "hooks.json"),
 ];
 
 // The hook we write, not merely a mention of the file. A comment or an unrelated
@@ -460,17 +461,27 @@ export async function refreshRatesAndCorrect({
     } catch {}
   };
   if (guesses.size) await refresh("modelsdev", refreshers.modelsdev || refreshModelsDev, freshGuesses.length > 0);
+  // Antigravity runs Claude models too, priced from Anthropic's pages — which must stay current
+  // on a machine where Claude Code itself is not installed.
+  const agy = [...guesses].find(([p]) => p.id === "antigravity");
+  const agyClaudeGuess = !!agy && agy[1].some((m) => /^claude-/i.test(m) && needsCheck(agy[0], m));
+  const claudeProvider = getProvider("claude");
   for (const [provider, guessed] of guesses) {
     if (!["claude", "codex", "cursor"].includes(provider.id)) continue;
     await refresh(provider.id, refreshers[provider.id] || ((o) => provider.refreshPricing(o)),
-      guessed.some((m) => needsCheck(provider, m) && (provider.id !== "claude" || !/^glm-/i.test(m))));
+      guessed.some((m) => needsCheck(provider, m) && (provider.id !== "claude" || !/^glm-/i.test(m)))
+        || (provider.id === "claude" && agyClaudeGuess));
+  }
+  if (agy && !guesses.has(claudeProvider)) {
+    await refresh("claude", refreshers.claude || ((o) => claudeProvider.refreshPricing(o)), agyClaudeGuess);
   }
   if (guesses.size) await refresh("zai", refreshers.zai || refreshZai, guessedGlm);
   const completed = new Set(["fresh", "updated", "unchanged", "not-modified"]);
   for (const [provider, ids] of guesses) {
     for (const id of ids) {
       try {
-        const source = /^glm-/i.test(id) ? "zai" : providerForId(id) ? "modelsdev" : provider.id;
+        const source = /^glm-/i.test(id) ? "zai" : providerForId(id) ? "modelsdev"
+          : provider.id === "antigravity" && /^claude-/i.test(id) ? "claude" : provider.id;
         if (provider.pricedModel?.(id)) delete unpriced[keyOf(provider, id)];
         else if (needsCheck(provider, id) && completed.has(statuses[source])) unpriced[keyOf(provider, id)] = now;
       } catch {}

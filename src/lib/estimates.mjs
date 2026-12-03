@@ -122,8 +122,10 @@ export function storesOf(transcripts) {
   const files = new Set();
   for (const t of transcripts) {
     const file = t && t.transcriptPath;
-    if (typeof file !== "string") continue;
-    const home = homeOf(file);
+    // A reference into an agent's own database (Antigravity's) names its folder itself.
+    const named = file && typeof file === "object" ? file.cwd || t.cwd || t.opts?.cwd : null;
+    if (typeof file !== "string" && !named) continue;
+    const home = typeof file === "string" ? homeOf(file) : named;
     if (!home) continue;
     const store = workspaceFile(home);
     if (fs.existsSync(store)) files.add(store);

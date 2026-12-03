@@ -24,7 +24,7 @@ stripping, atomic NDJSON upserts, viewer bundling, and the dashboard API.
 Every provider emits the same turn-record shape, so the viewer mixes all of them in one
 table without provider-specific UI branches. Adding an agent means one folder plus one line
 in `src/providers/index.mjs` — there are two templates to copy: hook-plus-transcript
-(Claude, Codex) and scan-based (Cursor, OpenCode, the VS Code agents).
+(Claude, Codex) and scan-based (Cursor, OpenCode, the Antigravity CLI, the VS Code agents).
 
 Backfill is deliberately synchronous, since it is a CLI you are waiting on:
 
@@ -140,6 +140,8 @@ detected providers affected by any crossed epoch. Missing epoch entries mean eve
 epoch 4 targets OpenCode, epoch 5 targets OpenCode, Cline, Roo Code and Kilo Code,
 and epoch 6 targets Claude Code, Cursor, OpenCode, Cline, Roo Code and Kilo Code for GLM repair.
 Codex is unaffected by epoch 6; older crossed epochs still accumulate their own debt.
+Epoch 11 targets only the Antigravity CLI, read for the first time in 2.13.0: an upgrade with
+agy on the machine imports its whole history once, rather than only the last day.
 Older pending repairs remain owed; a fresh install or a provider first detected after upgrade
 does not acquire a repair just from detection. Until that agent's history has been read in full once, its window
 starts at the beginning. Only a pass that reached every transcript it listed settles the repair —
@@ -350,6 +352,47 @@ cost come from each task's `api_req_started` entries in `ui_messages.json`; the 
 workspace come from the conversation history. One user prompt drives an agentic loop of
 many model calls, so usage and cost are summed across the turn while **context fill uses
 the largest single call**, not the sum.
+
+**Antigravity CLI (`agy`)** — [`src/providers/antigravity/`](../src/providers/antigravity/).
+Each conversation is a SQLite database, `~/.gemini/antigravity-cli/conversations/<id>.db`,
+whose metadata is stored as protobuf with no schema on disk. The field numbers below come
+from the message descriptors compiled into `agy.exe`; a small reader
+([`protobuf.mjs`](../src/providers/antigravity/protobuf.mjs)) reads only them, skips every
+other field of any wire type, and refuses a malformed blob rather than guess (it is counted
+and skipped).
+
+| Source | Fields read |
+|---|---|
+| `gen_metadata.data` — `CortexStepGeneratorMetadata`, one per model call | `2` step_indices (the steps the call produced); `1.4` usage: `2` input (cache reads excluded), `3` output (thinking included), `4` cache writes, `5` cache reads, `9` thinking, `10` response; `1.19` model; `1.21` display label ("Gemini 3.8 Flash (High)"); `1.9.10.4` the call's context window; `3.28` the requested model ("gemini-3.8-flash-high") |
+| `steps` | `step_type` (14 user input, 15 model response, 132 tool, 101 system, 17 error); `metadata` `1` created_at, `8` completed_at |
+| `trajectory_metadata_blob.data` | `1` repeated workspaces: `1.1` URI, `1.4` branch; `2` creation time |
+| `parent_references.data` — `CortexTrajectoryReference` | `5` reference_type (6 = SUBAGENT_FORK), `6` conversation_id |
+
+Three things are left out on purpose. `1.17` retry_infos repeat the usage they add up to
+(their sums equal the call's own in every stored call), so they are never added.
+`1.9.10.1` estimated_tokens_used is agy's estimate, not a count. And
+`brain/<id>/.system_generated/logs/transcript.jsonl` holds the same token counts again; it is
+read only for the typed prompt (inside `<USER_REQUEST>`) and the tool calls, while
+`transcript_full.jsonl` and `chunks/` are copies and are not read.
+
+A turn starts at each user-input step and holds every call whose first step follows it.
+A call that failed records no usage, and a prompt with no finished call writes no row, but
+keeps its ordinal, so ids (`<conversation>:<ordinal>`) never shift. The first workspace is
+the conversation's home; others are listed in `workspaces`. Only a SUBAGENT_FORK reference
+nests a conversation under its parent; a fork or a pruned copy is a conversation of its own.
+
+agy draws on a Google plan's quota and stores no amount (`model_cost` and the credit fields
+are empty), so a cost is the API list price of the tokens: Gemini from models.dev's Google
+listing, per call so a long-context tier applies to the call that crossed it; Claude from
+Anthropic's rates. The `-n`, `-low`/`-medium`/`-high` and `-thinking` suffixes agy adds are
+dropped for the price only. A bucket without a listed price (Gemini cache writes) is charged
+at the input rate and marked estimated.
+
+The hook is a named entry in `~/.gemini/config/hooks.json`, which the IDE shares; a payload
+whose `transcriptPath` is not under `antigravity-cli/` is ignored. agy reads the hook's stdout
+as a JSON decision, so the launcher answers `{}` (anything but `"continue"` lets it stop) and
+then rescans recently changed conversations. The IDE itself encrypts its conversations and is
+not read.
 
 The generic SQLite plumbing (busy retry, schema check, scan status) is shared in
 [`src/lib/sqlite.mjs`](../src/lib/sqlite.mjs); the VS Code `globalStorage` locator, which

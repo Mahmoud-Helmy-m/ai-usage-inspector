@@ -10,6 +10,7 @@
 //   node install.mjs --cline         Cline (VS Code, scan-only — no hook)
 //   node install.mjs --roo           Roo Code (VS Code, scan-only)
 //   node install.mjs --kilo          Kilo Code (VS Code, scan-only)
+//   node install.mjs --antigravity   Antigravity CLI / agy (needs Node >= 22.5)
 //   node install.mjs --all          all providers, whether detected or not
 //   node install.mjs --local        Claude Code: this project only (settings.local.json)
 //   node install.mjs --sync         also import existing session history
@@ -70,6 +71,7 @@ const KNOWN_FLAGS = new Set([
   "--cline",
   "--roo",
   "--kilo",
+  "--antigravity",
   "--all",
   "--local",
   "--global",
@@ -87,7 +89,7 @@ function validateArgs() {
     help();
     process.exit(1);
   }
-  if (args.has("--local") && (args.has("--codex") || args.has("--cursor") || args.has("--all"))) {
+  if (args.has("--local") && (args.has("--codex") || args.has("--cursor") || args.has("--antigravity") || args.has("--all"))) {
     fail("--local is only supported for Claude Code project settings");
     console.log();
     help();
@@ -106,6 +108,7 @@ function selectedProviders(defaultAll) {
   if (args.has("--cline")) picked.push(getProvider("cline"));
   if (args.has("--roo")) picked.push(getProvider("roo"));
   if (args.has("--kilo")) picked.push(getProvider("kilo"));
+  if (args.has("--antigravity")) picked.push(getProvider("antigravity"));
   if (picked.length) return picked;
   if (scope === "local") return [getProvider("claude")];
   if (args.has("--all") || defaultAll) return listProviders();
@@ -207,7 +210,9 @@ function seedProjectConfig(cwd) {
 function installProvider(p) {
   try {
     const r = p.install({ appPath: APP, scope, cwd: process.cwd() });
-    if (r.action === "unsupported-node") {
+    if (r.action === "unreadable") {
+      fail(`${p.displayName}: ${r.file} is not valid JSON — fix it, then run the installer again (hook NOT installed)`);
+    } else if (r.action === "unsupported-node") {
       fail(`${p.displayName}: needs Node >= 22.5 for node:sqlite (you have ${r.node}) — hook NOT installed`);
     } else if (r.action === "scan-only") {
       // VS Code extensions (Cline/Roo/Kilo/Continue) have no turn-end hook; they
@@ -238,13 +243,12 @@ function uninstallProvider(p) {
   }
 }
 
-// Antigravity (Google's agentic IDE) is recognized but NOT supported: it keeps
-// usage server-side (credits model) and encrypts local conversation bodies, so
-// there is no local token/cost data to record. Surface this once, if present.
+// The Antigravity IDE encrypts its local conversations, so there is nothing of it to record;
+// its CLI (agy) is a provider of its own. Surface this once, if the IDE is present.
 function noteUnsupportedIfPresent() {
   try {
-    if (fs.existsSync(path.join(HOME, ".gemini", "antigravity"))) {
-      skip("Antigravity: detected but not supported — usage is stored server-side / encrypted locally (nothing to record)");
+    if (fs.existsSync(path.join(HOME, ".gemini", "antigravity")) || fs.existsSync(path.join(HOME, ".gemini", "antigravity-ide"))) {
+      skip("Antigravity IDE: detected but not recorded — it encrypts its conversations (the agy CLI is recorded)");
     }
   } catch {}
 }
@@ -260,6 +264,7 @@ function help() {
   console.log(`    ${cmd("node install.mjs --cursor")}     ${dim("Cursor only (needs Node >= 22.5)")}`);
   console.log(`    ${cmd("node install.mjs --opencode")}   ${dim("OpenCode only (needs Node >= 22.5)")}`);
   console.log(`    ${cmd("node install.mjs --cline/--roo/--kilo")}  ${dim("Cline / Roo Code / Kilo Code (VS Code, scan-only)")}`);
+  console.log(`    ${cmd("node install.mjs --antigravity")}  ${dim("Antigravity CLI / agy (needs Node >= 22.5)")}`);
   console.log(`    ${cmd("node install.mjs --dashboard")}  ${dim("sync everything + open one dashboard across all projects")}`);
   console.log(`    ${cmd("node install.mjs --local")}      ${dim("Claude Code: this project only")}`);
   console.log(`    ${cmd("node install.mjs --update")}     ${dim("refresh app to the latest version")}`);
@@ -267,7 +272,7 @@ function help() {
   console.log(`    ${cmd("node install.mjs --sync")}       ${dim("also import existing session history")}`);
   console.log();
   console.log(`  ${bold("Backfill history")}  ${dim("(hooks only record from install time forward)")}`);
-  console.log(`    ${cmd(`node "${path.join("~", ".ai-usage-inspector", "app", "src", "sync.mjs")}"`)}   ${dim("[--provider claude|codex|cursor|opencode|cline|roo|kilo] [--days N]")}`);
+  console.log(`    ${cmd(`node "${path.join("~", ".ai-usage-inspector", "app", "src", "sync.mjs")}"`)}   ${dim("[--provider claude|codex|cursor|opencode|cline|roo|kilo|antigravity] [--days N]")}`);
   console.log();
   console.log(`  ${bold("View a project")}  ${dim("(after its first prompt)")}`);
   console.log(`    ${cmd(path.join(".ai-usage", launcherName()))}   ${dim("← open this file")}`);

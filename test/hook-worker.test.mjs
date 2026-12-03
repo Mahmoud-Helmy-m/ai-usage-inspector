@@ -301,6 +301,16 @@ test("a global Cursor hook also enables sweeping", async (t) => {
   }), true);
 });
 
+// An agy-only machine registers its one hook in ~/.gemini/config/hooks.json, written in agy's
+// own format (a named entry; JSON escapes the quotes around the path).
+test("a global Antigravity CLI hook also enables sweeping", async (t) => {
+  assert.equal(await gateUnderHome(t, (home) => {
+    writeHook(home, ".gemini/config/hooks.json", JSON.stringify({
+      "ai-usage-inspector": { Stop: [{ type: "command", command: `node "${path.join(home, "app", "src", "record.mjs")}" --provider antigravity`, timeout: 10 }] },
+    }, null, 2));
+  }), true);
+});
+
 test("a passing mention of record.mjs is not an installation", async (t) => {
   assert.equal(await gateUnderHome(t, (home) => {
     writeHook(home, ".claude/settings.json", JSON.stringify({ note: "we used to run src/record.mjs here" }));

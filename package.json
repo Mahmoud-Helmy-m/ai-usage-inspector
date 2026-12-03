@@ -1,7 +1,7 @@
 {
   "name": "ai-usage-inspector",
-  "version": "2.12.0",
-  "description": "Zero-dependency tool that records every AI coding-agent prompt (tokens, model, mode, cost, context %) from Claude Code, OpenAI Codex, Cursor, OpenCode, and VS Code agents (Cline, Roo Code, Kilo Code), and shows it in a local dashboard.",
+  "version": "2.13.0",
+  "description": "Zero-dependency tool that records every AI coding-agent prompt (tokens, model, mode, cost, context %) from Claude Code, OpenAI Codex, Cursor, OpenCode, the Antigravity CLI, and VS Code agents (Cline, Roo Code, Kilo Code), and shows it in a local dashboard.",
   "type": "module",
   "files": [
     "install.mjs",
@@ -46,6 +46,8 @@
     "cline",
     "roo-code",
     "kilo-code",
+    "antigravity",
+    "gemini",
     "hook",
     "usage",
     "tokens",

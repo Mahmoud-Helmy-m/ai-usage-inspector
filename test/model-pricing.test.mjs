@@ -121,11 +121,11 @@ test("supersedes 5 replaces stored standard-priced fast usage and preserves stan
   assert.equal(readRows(file)[0].cost.total, 8);
 });
 
-test("epochs 9 and 10 request Claude only when upgrading from epoch 8", async (t) => {
+test("epochs 9 to 11 request Claude only (of these) when upgrading from epoch 8", async (t) => {
   const file = path.join(temp(t), "scan.json");
   fs.writeFileSync(file, JSON.stringify({ installedRepairEpoch: 8, providers: {} }));
   await recordInstall({ file, upgrading: true, providerIds: ["claude", "codex", "cursor"] });
-  assert.equal(repairDue("claude", { file }), 10);
+  assert.equal(repairDue("claude", { file }), 11);
   assert.equal(repairDue("codex", { file }), null); assert.equal(repairDue("cursor", { file }), null);
 });
 

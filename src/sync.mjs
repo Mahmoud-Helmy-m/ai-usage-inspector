@@ -39,7 +39,7 @@ function help() {
 
   Usage
     node src/sync.mjs
-    node src/sync.mjs --provider claude|codex|cursor|opencode|cline|roo|kilo
+    node src/sync.mjs --provider claude|codex|cursor|opencode|cline|roo|kilo|antigravity
     node src/sync.mjs --days 30
     node src/sync.mjs --reprice
     node src/sync.mjs --relabel
@@ -133,8 +133,15 @@ async function main() {
     const z = await refreshZaiPricing(refreshOptions);
     if (z && z.status === "updated") ratesLearned = true;
   } catch {}
-  for (const p of providers) {
-    if (!["claude", "codex", "cursor"].includes(p.id) || typeof p.refreshPricing !== "function") continue;
+  // Antigravity runs Claude models too, priced from Anthropic's pages, so reading it refreshes
+  // them even where Claude Code is not installed (this runs before parsing, so it cannot wait
+  // to see which models the turns used).
+  const refreshing = [...providers];
+  if (providers.some((p) => p.id === "antigravity") && !providers.some((p) => p.id === "claude")) {
+    refreshing.push(getProvider("claude"));
+  }
+  for (const p of refreshing) {
+    if (!p || !["claude", "codex", "cursor"].includes(p.id) || typeof p.refreshPricing !== "function") continue;
     try {
       const r = await p.refreshPricing(refreshOptions);
       if (r && r.status === "updated") {

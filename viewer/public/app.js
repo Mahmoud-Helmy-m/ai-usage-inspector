@@ -144,14 +144,18 @@ const COST = (e) => (e.cost && e.cost.total) || 0;
 const COST_ESTIMATED = (e) => !!(e.cost && (e.cost.estimated || e.cost.source === "estimated"));
 // Two different reasons a cost can be approximate; a Cursor row can have either.
 const estReason = (e) => e.cost && e.cost.estimatedRate
-  ? `No listed price for ${e.model || "this model"} — charged at the default rate for its family`
-  : "Cursor doesn't store exact token counts locally; tokens estimated from text length";
+  ? `No listed price for ${e.model || "this model"} or part of its tokens — charged at a default rate`
+  : PROV(e) === "cursor"
+    ? "Cursor doesn't store exact token counts locally; tokens estimated from text length"
+    : "Part of this cost was worked out from a guess";
 const PROV = (e) => e.provider || "claude";
+// Agents whose sessions can be another session's spawned agent (a subagent run of their own).
+const SPAWNS = (e) => ["codex", "opencode", "antigravity"].includes(PROV(e));
 // Provider → its brand color (shared with badges via CSS vars).
 const provColor = (p) => cssv(`--prov-${p}`) || cssv("--faint");
 // Distinct providers present in a set, in a stable order.
 function provsIn(arr) {
-  const order = ["claude", "codex", "cursor", "opencode", "cline", "roo", "kilo"];
+  const order = ["claude", "codex", "cursor", "opencode", "cline", "roo", "kilo", "antigravity"];
   const seen = new Set(arr.map(PROV));
   return order.filter((p) => seen.has(p)).concat([...seen].filter((p) => !order.includes(p)));
 }
@@ -1437,7 +1441,7 @@ function renderTable() {
   for (const g of groups.values()) g.head = sessionHead(g.items);
   for (const g of groups.values()) {
     const e = g.head;
-    const sid = (PROV(e) === "codex" || PROV(e) === "opencode") ? e.parentSessionId : PROV(e) === "claude" ? e.branchOf : null;
+    const sid = SPAWNS(e) ? e.parentSessionId : PROV(e) === "claude" ? e.branchOf : null;
     const parent = sid && groups.get(sessionKey(e, sid));
     if (!parent) continue;
     // A malformed relationship must not hide an entire cycle of sessions.
@@ -1445,7 +1449,7 @@ function renderTable() {
     while (ancestor && ancestor !== g) ancestor = ancestor.parent;
     if (ancestor) continue;
     g.parent = parent;
-    g.childAgent = PROV(e) === "codex" || PROV(e) === "opencode";
+    g.childAgent = SPAWNS(e);
     g.turn = g.childAgent ? parent.items.find((row) => row.spawnedAgents?.includes(e.sessionId)) : null;
     parent.children.push(g);
   }
@@ -1455,7 +1459,7 @@ function renderTable() {
   const costTotal = (items) => items.some((e) => e.cost?.total == null) ? null : items.reduce((n, e) => n + e.cost.total, 0);
   const renderGroup = (g, depth = 0) => {
     const e = g.head, key = "session:" + g.key;
-    const child = (PROV(e) === "codex" || PROV(e) === "opencode") && e.parentSessionId;
+    const child = SPAWNS(e) && e.parentSessionId;
     const label = child ? `${esc(e.agent?.kind || "spawned")} · ${e.agent?.nickname ? esc(e.agent.nickname) : sessionLabel(e)}`
       : `${g.parent ? "branch · " : ""}${sessionLabel(e)}`;
     const orphan = !g.parent && (child || e.branchOf);

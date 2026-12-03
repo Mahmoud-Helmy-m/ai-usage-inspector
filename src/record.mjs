@@ -139,6 +139,11 @@ export async function runLauncher({
 const isDirect = process.argv[1]
   && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isDirect) {
+  // agy reads a hook's stdout as a JSON decision and needs one; any decision but "continue"
+  // lets the agent stop, so an empty object changes nothing. Other agents expect no output.
+  if (arg("--provider", "claude") === "antigravity") {
+    try { fs.writeSync(1, "{}\n"); } catch {}
+  }
   runLauncher()
     .catch(() => {})
     .finally(() => process.exit(0));

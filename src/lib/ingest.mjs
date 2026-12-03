@@ -44,7 +44,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // 46: rows stored before rows named their vendor show it (anthropic for claude- models).
 // 47: slash commands with no model work, command output and interruptions labelled; model facts.
 // 48: stricter command/interruption labels, recorded origins kept, dated ids find model facts.
-export const VIEWER_VERSION = "48";
+// 49: the Antigravity CLI as an agent (colour, order, nested subagent sessions); estimated costs
+//     outside Cursor no longer explained as Cursor's.
+export const VIEWER_VERSION = "49";
 
 // A project gets viewer/ and nothing else — no src/ tree beside it — so the
 // modules the bundled dashboard imports are copied in next to it, under the

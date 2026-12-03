@@ -1,0 +1,124 @@
+// Antigravity CLI (`agy`) provider. agy keeps each conversation in its own SQLite database
+// (see store.mjs), with every model call's token usage stored as protobuf. Like Cursor and
+// OpenCode, this provider is scan-based:
+//   - a Stop hook in ~/.gemini/config/hooks.json runs record.mjs --provider antigravity when
+//     agy's loop ends, which rescans recently changed conversations ({ rescan: true });
+//   - sync.mjs backfills full history via discoverTranscripts().
+// The "transcript reference" is { conversationId, cwd }, not a file.
+//
+// Only the CLI is read. The Antigravity IDE encrypts its conversations, and it shares the
+// ~/.gemini/config hooks with the CLI, so a hook payload from the IDE is ignored.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { nodeSupported } from "../../lib/sqlite.mjs";
+import { detect, listConversations, stamp } from "./store.mjs";
+import { buildTurns as buildAgyTurns } from "./transcript.mjs";
+export { pricedModel, guessedModels, clearGuessedModels } from "./pricing.mjs";
+
+export { detect, nodeSupported };
+export const id = "antigravity";
+export const displayName = "Antigravity CLI";
+
+/** ~/.gemini/config/hooks.json: the hooks agy (and the IDE) load for every workspace. */
+export const hooksFile = () => path.join(os.homedir(), ".gemini", "config", "hooks.json");
+const HOOK_NAME = "ai-usage-inspector";
+
+// ---- record-time ----
+
+/**
+ * agy's Stop payload names the conversation and its transcript, but the hook runs from the
+ * folder that holds hooks.json, and a rescan already routes each conversation to its own
+ * workspace — so the payload only decides whether to rescan. The IDE writes its transcripts
+ * under antigravity/ or antigravity-ide/, never antigravity-cli/.
+ */
+export function normalizePayload(raw) {
+  let payload = null;
+  try {
+    payload = typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch {}
+  const transcript = payload && typeof payload.transcriptPath === "string" ? payload.transcriptPath : "";
+  if (transcript && !/[\\/]antigravity-cli[\\/]/i.test(transcript)) return { skip: true };
+  return { rescan: true };
+}
+
+export async function buildTurns(ref) {
+  return buildAgyTurns(ref);
+}
+
+/** Conversations changed at or after `sinceMs`: { transcriptPath: {conversationId, cwd}, opts }. */
+export async function discoverTranscripts({ sinceMs = 0 } = {}) {
+  return (await discoverTranscriptsStatus({ sinceMs })).transcripts;
+}
+
+export async function discoverTranscriptsStatus({ sinceMs = 0 } = {}) {
+  const listed = await listConversations({ sinceMs });
+  return {
+    status: listed.status,
+    detail: listed.detail || null,
+    transcripts: listed.conversations.map((c) => ({
+      transcriptPath: { conversationId: c.id, cwd: c.cwd },
+      cwd: c.cwd,
+      opts: { cwd: c.cwd },
+    })),
+  };
+}
+
+/** Changes whenever the conversation's database, its WAL or its transcript changes. */
+export function stampTranscript(ref) {
+  return ref && ref.conversationId ? stamp(ref.conversationId) : null;
+}
+
+/** Which conversation a batch of rows came from. */
+export function transcriptId(ref) {
+  return ref && typeof ref.conversationId === "string" ? ref.conversationId : null;
+}
+
+// ---- install-time (a named hook in ~/.gemini/config/hooks.json) ----
+
+// The hooks object, {} for a missing or blank file, or null when the file is not a JSON object.
+function readHooks(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return {};
+  }
+  if (!text.trim()) return {};
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function hookCmd(appPath) {
+  return `node "${path.join(appPath, "src", "record.mjs")}" --provider ${id}`;
+}
+
+export function install({ appPath }) {
+  const file = hooksFile();
+  // Reading agy's databases needs node:sqlite (Node >= 22.5); a hook that reads nothing would
+  // only slow agy down.
+  if (!nodeSupported()) return { file, action: "unsupported-node", node: process.versions.node };
+  const hooks = readHooks(file);
+  // A hooks.json we cannot parse is the user's to fix; overwriting it would lose their hooks.
+  if (!hooks) return { file, action: "unreadable" };
+  const entry = { Stop: [{ type: "command", command: hookCmd(appPath), timeout: 10 }] };
+  if (JSON.stringify(hooks[HOOK_NAME]) === JSON.stringify(entry)) return { file, action: "exists" };
+  const action = hooks[HOOK_NAME] ? "updated" : "added";
+  hooks[HOOK_NAME] = entry;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(hooks, null, 2) + "\n");
+  return { file, action };
+}
+
+export function uninstall() {
+  const file = hooksFile();
+  const hooks = readHooks(file);
+  if (!hooks || !hooks[HOOK_NAME]) return { file, removed: 0 };
+  delete hooks[HOOK_NAME];
+  fs.writeFileSync(file, JSON.stringify(hooks, null, 2) + "\n");
+  return { file, removed: 1 };
+}

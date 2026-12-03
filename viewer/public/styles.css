@@ -265,7 +265,7 @@ svg { display: block; width: 100%; overflow: visible; }
 .tag.acceptEdits { color: var(--green); border-color: rgba(132,176,106,0.4); }
 .tag.bypassPermissions { color: var(--red); border-color: rgba(211,91,74,0.4); }
 /* provider colors — one hue per provider, shared by badges + charts */
-:root { --prov-claude: var(--accent); --prov-codex: var(--green); --prov-cursor: var(--violet); --prov-opencode: var(--cyan); --prov-cline: var(--amber); --prov-roo: #e06c9f; --prov-kilo: #6ee7b7; }
+:root { --prov-claude: var(--accent); --prov-codex: var(--green); --prov-cursor: var(--violet); --prov-opencode: var(--cyan); --prov-cline: var(--amber); --prov-roo: #e06c9f; --prov-kilo: #6ee7b7; --prov-antigravity: #7aa2f7; }
 .tag.prov-claude { color: var(--prov-claude); border-color: color-mix(in srgb, var(--prov-claude) 40%, transparent); }
 .tag.prov-codex  { color: var(--prov-codex);  border-color: color-mix(in srgb, var(--prov-codex) 40%, transparent); }
 .tag.prov-cursor { color: var(--prov-cursor); border-color: color-mix(in srgb, var(--prov-cursor) 40%, transparent); }
@@ -273,6 +273,7 @@ svg { display: block; width: 100%; overflow: visible; }
 .tag.prov-cline { color: var(--prov-cline); border-color: color-mix(in srgb, var(--prov-cline) 40%, transparent); }
 .tag.prov-roo { color: var(--prov-roo); border-color: color-mix(in srgb, var(--prov-roo) 40%, transparent); }
 .tag.prov-kilo { color: var(--prov-kilo); border-color: color-mix(in srgb, var(--prov-kilo) 40%, transparent); }
+.tag.prov-antigravity { color: var(--prov-antigravity); border-color: color-mix(in srgb, var(--prov-antigravity) 40%, transparent); }
 .col-provider { white-space: nowrap; }
 /* monthly-budget card accents */
 .stat.warn .val { color: var(--amber); }

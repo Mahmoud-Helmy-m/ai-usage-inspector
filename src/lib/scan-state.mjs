@@ -29,11 +29,13 @@ export const SCAN_STATUSES = new Set(["ok", "locked", "unsupported-schema", "mis
 //     message from another agent or session opens its own turn; Haiku 5.5 requests over
 //     100,000 prompt tokens take its long-prompt rates, fast turns the fast rates the page
 //     writes as "$N USD / MTok" (2.12.0).
-export const REPAIR_EPOCH = 10;
+// 11: the Antigravity CLI is read for the first time; an upgrade imports its whole history
+//     once, rather than only the last day (2.13.0).
+export const REPAIR_EPOCH = 11;
 
 // Which agents' stored rows each epoch's changes touch. Epochs before this map
 // existed touched every provider, so a missing entry repairs them all.
-const REPAIR_PROVIDERS_BY_EPOCH = Object.freeze({ 4: ["opencode"], 5: ["opencode", "cline", "roo", "kilo"], 6: ["claude", "opencode", "cline", "roo", "kilo", "cursor"], 7: ["codex"], 8: ["claude", "codex"], 9: ["claude"], 10: ["claude"] });
+const REPAIR_PROVIDERS_BY_EPOCH = Object.freeze({ 4: ["opencode"], 5: ["opencode", "cline", "roo", "kilo"], 6: ["claude", "opencode", "cline", "roo", "kilo", "cursor"], 7: ["codex"], 8: ["claude", "codex"], 9: ["claude"], 10: ["claude"], 11: ["antigravity"] });
 
 // A repair covers the rows one destination holds: each project's own files, or
 // the pooled copy in an aggregate AI_USAGE_DIR. Settling one says nothing about

@@ -17,14 +17,14 @@ Your coding agent spends tokens on every prompt. This records what each one cost
 published rates, or taken from the agent when it reports its own —
 locally, in the project it happened in — and gives that project its own dashboard.
 
-It tracks **Claude Code**, **OpenAI Codex**, **Cursor**, **OpenCode**, and the VS Code
-agents **Cline**, **Roo Code**, and **Kilo Code**, and normalizes them into one record
+It tracks **Claude Code**, **OpenAI Codex**, **Cursor**, **OpenCode**, the **Antigravity CLI**
+(`agy`), and the VS Code agents **Cline**, **Roo Code**, and **Kilo Code**, and normalizes them into one record
 shape so they sit side by side in the same table.
 
 ```mermaid
 flowchart TD
   A["Claude / Codex<br/>stop hook"] --> R["record.mjs<br/>spool, then exit 0"]
-  B["Cursor / OpenCode<br/>hook is only a trigger"] --> R
+  B["Cursor / OpenCode / agy<br/>hook is only a trigger"] --> R
   R --> S[("spool file")]
   S --> W["worker.mjs<br/>detached"]
   W --> I["ingest<br/>parse + gate"]
@@ -109,17 +109,18 @@ npx -y ai-usage-inspector --uninstall   # remove the hooks
 | OpenAI Codex | `~/.codex/sessions/.../rollout-*.jsonl`, `~/.codex/archived_sessions/` | `~/.codex/hooks.json` | Cumulative token deltas per turn, agent threads nested under their parent, thread names |
 | Cursor | `state.vscdb` SQLite stores | `~/.cursor/hooks.json` | Needs Node >= 22.5. Estimates tokens when Cursor stores no exact counts |
 | OpenCode | `~/.local/share/opencode/opencode.db` | `~/.config/opencode/plugins/` | Needs Node >= 22.5. Tokens **and cost as OpenCode recorded them**; context from the largest single request against OpenCode's own model list; subagent sessions nested under their parent; a session whose per-message accounting is incomplete is stored as one rolled-up row |
+| Antigravity CLI (`agy`) | `~/.gemini/antigravity-cli/conversations/*.db` | `~/.gemini/config/hooks.json` | Needs Node >= 22.5. Exact per-call usage from agy's own records (input, cache reads, output with thinking); the prompt from its transcript; context against the call's own window. agy draws on a Google plan's quota and stores no amount, so costs are the models' API list prices (Gemini from models.dev, Claude from Anthropic) |
 | Cline · Roo · Kilo | `<VSCode>/User/globalStorage/<extId>/tasks/` | none — scan only | Tokens and cost as the extension recorded them. VS Code extensions cannot run a turn-end hook, so these arrive on sync or on the sweep any other agent triggers |
 
 **Model vendor: z.ai (GLM).** The agents above stay the same: GLM models gain published API token rates, known context windows, and a vendor filter. The flat-rate GLM Coding Plan is not a per-turn bill; shown costs are API-equivalent usage.
 
 For Claude Code with z.ai, set `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic` and map your model to a GLM id (for example `GLM-5.3-Flash`).
 
-**Requirements:** Node >= 18, or >= 22.5 for Cursor and OpenCode (they are read from SQLite
+**Requirements:** Node >= 18, or >= 22.5 for Cursor, OpenCode and the Antigravity CLI (they are read from SQLite
 via the built-in `node:sqlite`).
 
-> **Antigravity** is detected and reported as unsupported: it encrypts its local
-> conversations, so there is nothing on disk to read. **GitHub Copilot** is not supported
+> **The Antigravity IDE** is detected and reported as not recorded: it encrypts its local
+> conversations, so there is nothing on disk to read. Its CLI, `agy`, is supported (above). **GitHub Copilot** is not supported
 > either and is not detected — VS Code records the model it used but no token counts, so a
 > row would carry a name and nothing to weigh it by.
 
@@ -128,7 +129,7 @@ via the built-in `node:sqlite`).
 ```sh
 node install.mjs                  # every detected agent
 node install.mjs --claude         # or one at a time: --codex --cursor --opencode
-node install.mjs --cline          #                   --roo --kilo
+node install.mjs --cline          #                   --roo --kilo --antigravity
 node install.mjs --local          # Claude Code, this project only
 node install.mjs --sync           # install, then import existing history
 node install.mjs --dashboard      # one dashboard across every project
