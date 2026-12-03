@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { HOME } from "../../lib/paths.mjs";
+import { stripBom } from "../../lib/jsonfile.mjs";
 import { buildTurns as buildCodexTurns, parseRolloutName } from "./transcript.mjs";
 export { pricedModel, guessedModels, clearGuessedModels } from "./pricing.mjs";
 import { applyRemoteRates } from "./pricing.mjs";
@@ -130,7 +131,7 @@ function isOurHook(group) {
 function readHooks() {
   if (!fs.existsSync(HOOKS_FILE)) return {};
   try {
-    const value = JSON.parse(fs.readFileSync(HOOKS_FILE, "utf8"));
+    const value = JSON.parse(stripBom(fs.readFileSync(HOOKS_FILE, "utf8")));
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       throw new Error("root must be a JSON object");
     }

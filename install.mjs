@@ -118,7 +118,7 @@ function selectedProviders(defaultAll) {
 
 function readJson(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, ""));
   } catch {
     return {};
   }
@@ -235,7 +235,8 @@ function uninstallProvider(p) {
     // Scan-only providers (the VS Code agents) never registered a hook, so they
     // have no file to name — say that, rather than printing "null" at the user.
     const where = r.file ? `  ${gray(r.file)}` : "";
-    if (r.removed) ok(`${p.displayName}: removed hook${where}`);
+    if (r.action === "unreadable") fail(`${p.displayName}: ${r.file} is not valid JSON — left as it is; remove the hook by hand`);
+    else if (r.removed) ok(`${p.displayName}: removed hook${where}`);
     else if (!r.file) skip(`${p.displayName}: nothing to remove (scan-only, never had a hook)`);
     else skip(`${p.displayName}: no matching hook${where}`);
   } catch (e) {

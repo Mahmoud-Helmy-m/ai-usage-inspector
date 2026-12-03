@@ -13,6 +13,7 @@ import { isGlm } from "../../lib/vendors/zai/pricing.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { HOME, encCwd } from "../../lib/paths.mjs";
+import { readJsonObject, stripBom } from "../../lib/jsonfile.mjs";
 import { buildTurns as buildClaudeTurns, transcriptSnapshot } from "./transcript.mjs";
 import { applyRemoteRates, knownContextMax } from "./pricing.mjs";
 // What the estimate-correction pass needs to know: which models now have a real rate, and
@@ -63,7 +64,7 @@ function readEffort(cwd) {
   let effort = null;
   for (const f of settingsCandidates(cwd)) {
     try {
-      const j = JSON.parse(fs.readFileSync(f, "utf8"));
+      const j = JSON.parse(stripBom(fs.readFileSync(f, "utf8")));
       if (j && typeof j.effortLevel === "string") effort = j.effortLevel;
     } catch {}
   }
@@ -144,13 +145,6 @@ function settingsPath(scope, cwd) {
     : path.join(HOME, ".claude", "settings.json");
 }
 
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return {};
-  }
-}
 function writeJson(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(obj, null, 2) + "\n");
@@ -162,9 +156,11 @@ function hookCmd(appPath) {
 
 export function install({ appPath, scope, cwd }) {
   const file = settingsPath(scope, cwd);
-  const s = readJson(file);
-  s.hooks = s.hooks || {};
-  s.hooks.Stop = s.hooks.Stop || [];
+  const s = readJsonObject(file);
+  // Settings we cannot parse are the user's to fix; writing ours back would lose theirs.
+  if (!s) return { file, action: "unreadable" };
+  s.hooks = s.hooks && typeof s.hooks === "object" && !Array.isArray(s.hooks) ? s.hooks : {};
+  s.hooks.Stop = Array.isArray(s.hooks.Stop) ? s.hooks.Stop : [];
   if (JSON.stringify(s.hooks.Stop).includes(MARKER)) return { file, action: "exists" };
   s.hooks.Stop.push({ hooks: [{ type: "command", command: hookCmd(appPath) }] });
   writeJson(file, s);
@@ -173,7 +169,8 @@ export function install({ appPath, scope, cwd }) {
 
 export function uninstall({ scope, cwd }) {
   const file = settingsPath(scope, cwd);
-  const s = readJson(file);
+  const s = readJsonObject(file);
+  if (!s) return { file, removed: 0, action: "unreadable" };
   if (!s.hooks || !Array.isArray(s.hooks.Stop)) return { file, removed: 0 };
   const before = s.hooks.Stop.length;
   s.hooks.Stop = s.hooks.Stop.filter(
@@ -182,7 +179,7 @@ export function uninstall({ scope, cwd }) {
   const removed = before - s.hooks.Stop.length;
   if (s.hooks.Stop.length === 0) delete s.hooks.Stop;
   if (s.hooks && Object.keys(s.hooks).length === 0) delete s.hooks;
-  writeJson(file, s);
+  if (removed) writeJson(file, s);
   return { file, removed };
 }
 

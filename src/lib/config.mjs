@@ -34,7 +34,9 @@ function defaultFields() {
 }
 function loadJson(file) {
   try {
-    const v = JSON.parse(fs.readFileSync(file, "utf8"));
+    // A byte-order mark (an editor's, not ours) is not JSON. Inline: this file is copied into
+    // each project's viewer, which has no other lib modules beside it.
+    const v = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, ""));
     return v && typeof v === "object" ? v : {};
   } catch {
     return {};

@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { nodeSupported } from "../../lib/sqlite.mjs";
+import { readJsonObject } from "../../lib/jsonfile.mjs";
 import { detect, listConversations, stamp } from "./store.mjs";
 import { buildTurns as buildAgyTurns } from "./transcript.mjs";
 export { pricedModel, guessedModels, clearGuessedModels } from "./pricing.mjs";
@@ -78,21 +79,7 @@ export function transcriptId(ref) {
 // ---- install-time (a named hook in ~/.gemini/config/hooks.json) ----
 
 // The hooks object, {} for a missing or blank file, or null when the file is not a JSON object.
-function readHooks(file) {
-  let text;
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {
-    return {};
-  }
-  if (!text.trim()) return {};
-  try {
-    const v = JSON.parse(text);
-    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
+const readHooks = readJsonObject;
 
 /**
  * The hook's command line. agy runs it through `sh -c` (quotes work) or, on Windows, `cmd /c`

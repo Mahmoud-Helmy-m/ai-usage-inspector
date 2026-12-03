@@ -13,6 +13,7 @@ export { pricedModel, guessedModels, clearGuessedModels } from "./pricing.mjs";
 import { applyRemoteRates } from "./pricing.mjs";
 import { refreshPricing as refreshRemote } from "./remote-pricing.mjs";
 import { nodeSupported } from "../../lib/sqlite.mjs";
+import { readJsonObject } from "../../lib/jsonfile.mjs";
 import {
   cursorDataDir,
   globalDbPath,
@@ -106,14 +107,6 @@ export async function discoverTranscriptsStatus({ sinceMs = 0 } = {}) {
 
 // ---- install-time (stop hook in ~/.cursor/hooks.json) ----
 
-function readJson(file) {
-  try {
-    const v = JSON.parse(fs.readFileSync(file, "utf8"));
-    return v && typeof v === "object" ? v : {};
-  } catch {
-    return {};
-  }
-}
 function writeJson(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(obj, null, 2) + "\n");
@@ -144,7 +137,9 @@ export function install({ appPath }) {
   if (!nodeSupported()) {
     return { file: HOOKS_FILE, action: "unsupported-node", node: process.versions.node };
   }
-  const s = readJson(HOOKS_FILE);
+  const s = readJsonObject(HOOKS_FILE);
+  // A hooks.json we cannot parse is the user's to fix; writing ours back would lose theirs.
+  if (!s) return { file: HOOKS_FILE, action: "unreadable" };
   if (typeof s.version !== "number") s.version = 1;
   s.hooks = s.hooks && typeof s.hooks === "object" ? s.hooks : {};
   s.hooks.stop = Array.isArray(s.hooks.stop) ? s.hooks.stop : [];
@@ -158,7 +153,8 @@ export function install({ appPath }) {
 }
 
 export function uninstall() {
-  const s = readJson(HOOKS_FILE);
+  const s = readJsonObject(HOOKS_FILE);
+  if (!s) return { file: HOOKS_FILE, removed: 0, action: "unreadable" };
   if (!s.hooks || !Array.isArray(s.hooks.stop)) return { file: HOOKS_FILE, removed: 0 };
   const before = s.hooks.stop.length;
   s.hooks.stop = s.hooks.stop.filter(
