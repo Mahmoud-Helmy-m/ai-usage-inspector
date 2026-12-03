@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { nodeSupported } from "../../lib/sqlite.mjs";
 import { detect, listConversations, stamp } from "./store.mjs";
 import { buildTurns as buildAgyTurns } from "./transcript.mjs";
@@ -97,20 +98,37 @@ function readHooks(file) {
  * The hook's command line. agy runs it through `sh -c` (quotes work) or, on Windows, `cmd /c`
  * with the command passed as an escaped argument — there a quote reaches node as part of the
  * path ("Cannot find module '...\config\"C:\...\record.mjs"'). agy runs hooks from the folder
- * that holds hooks.json, so on Windows the recorder is named relative to it, unquoted: the app
- * lives under the same home, and the relative path holds neither the user's name nor a space.
+ * that holds hooks.json, so on Windows the command never holds a quote:
+ *   - the recorder named relative to that folder (the installer's own layout: the app lives
+ *     under the same home, and the path holds neither the user's name nor a space);
+ *   - otherwise (an app on another drive) its absolute path, when that needs no quoting;
+ *   - otherwise a small launcher written beside hooks.json (SHIM), which agy names bare.
  */
+const SHIM = "ai-usage-inspector-hook.mjs";
+const UNQUOTABLE = /[\s"&|<>^%]/;
 export function hookCmd(appPath, hooksPath = hooksFile(), platform = process.platform) {
   const record = (platform === "win32" ? path.win32 : path.posix).join(appPath, "src", "record.mjs");
   if (platform === "win32") {
     const rel = path.win32.relative(path.win32.dirname(hooksPath), record).replace(/\\/g, "/");
-    if (rel && !/[\s"&|<>^%]/.test(rel) && !path.win32.isAbsolute(rel)) return `node ${rel} --provider ${id}`;
-    // An app on another drive: an absolute path with forward slashes, unquoted when it has no
-    // space. (One with a space can only be quoted, which agy on Windows cannot run.)
+    if (rel && !UNQUOTABLE.test(rel) && !path.win32.isAbsolute(rel)) return `node ${rel} --provider ${id}`;
     const abs = record.replace(/\\/g, "/");
-    return /\s/.test(abs) ? `node "${abs}" --provider ${id}` : `node ${abs} --provider ${id}`;
+    return UNQUOTABLE.test(abs) ? `node ${SHIM} --provider ${id}` : `node ${abs} --provider ${id}`;
   }
   return `node "${record}" --provider ${id}`;
+}
+
+/**
+ * The launcher's source: it runs record.mjs as if node had been given its path (record.mjs
+ * runs only when it is the script node was started with).
+ */
+export function shimSource(record) {
+  return [
+    "// Written by ai-usage-inspector's installer. agy on Windows cannot run a quoted command, and",
+    "// the recorder's path needs quoting, so agy's hook runs this file instead.",
+    `process.argv[1] = ${JSON.stringify(record)};`,
+    `await import(${JSON.stringify(pathToFileURL(record).href)});`,
+    "",
+  ].join("\n");
 }
 
 export function install({ appPath }) {
@@ -121,7 +139,15 @@ export function install({ appPath }) {
   const hooks = readHooks(file);
   // A hooks.json we cannot parse is the user's to fix; overwriting it would lose their hooks.
   if (!hooks) return { file, action: "unreadable" };
-  const entry = { Stop: [{ type: "command", command: hookCmd(appPath, file), timeout: 10 }] };
+  const command = hookCmd(appPath, file);
+  const shim = path.join(path.dirname(file), SHIM);
+  if (command.includes(SHIM)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(shim, shimSource(path.join(appPath, "src", "record.mjs")));
+  } else {
+    fs.rmSync(shim, { force: true });
+  }
+  const entry = { Stop: [{ type: "command", command, timeout: 10 }] };
   if (JSON.stringify(hooks[HOOK_NAME]) === JSON.stringify(entry)) return { file, action: "exists" };
   const action = hooks[HOOK_NAME] ? "updated" : "added";
   hooks[HOOK_NAME] = entry;
@@ -132,6 +158,7 @@ export function install({ appPath }) {
 
 export function uninstall() {
   const file = hooksFile();
+  fs.rmSync(path.join(path.dirname(file), SHIM), { force: true });
   const hooks = readHooks(file);
   if (!hooks || !hooks[HOOK_NAME]) return { file, removed: 0 };
   delete hooks[HOOK_NAME];

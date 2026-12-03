@@ -503,6 +503,30 @@ test("agy hook: on Windows the recorder is named relative to hooks.json, with no
   assert.doesNotMatch(cmd, /"/);
   const other = agy.hookCmd(String.raw`D:\apps\aui\app`, String.raw`C:\Users\jane\.gemini\config\hooks.json`, "win32");
   assert.equal(other, "node D:/apps/aui/app/src/record.mjs --provider antigravity", "another drive: absolute, still unquoted");
+  const spaced = agy.hookCmd(String.raw`D:\My Apps\aui\app`, String.raw`C:\Users\jane\.gemini\config\hooks.json`, "win32");
+  assert.equal(spaced, "node ai-usage-inspector-hook.mjs --provider antigravity", "another drive with a space: the launcher beside hooks.json");
   assert.equal(agy.hookCmd("/home/jane/.ai-usage-inspector/app", "/home/jane/.gemini/config/hooks.json", "linux"),
     'node "/home/jane/.ai-usage-inspector/app/src/record.mjs" --provider antigravity', "sh -c honours quotes");
+});
+
+// The launcher agy runs when the recorder's path would need quotes: started by its bare name
+// from the hooks folder, it must run record.mjs as the script node was given, with the args.
+test("agy hook: the launcher runs a recorder whose path holds a space", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agy-shim-"));
+  const app = path.join(root, "My Apps", "app");
+  const config = path.join(root, "config");
+  fs.mkdirSync(path.join(app, "src"), { recursive: true });
+  fs.mkdirSync(config, { recursive: true });
+  const record = path.join(app, "src", "record.mjs");
+  fs.writeFileSync(record, [
+    'import path from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+    "const direct = path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));",
+    'process.stdout.write(JSON.stringify({ direct, args: process.argv.slice(2) }));',
+  ].join("\n"));
+  fs.writeFileSync(path.join(config, "ai-usage-inspector-hook.mjs"), agy.shimSource(record));
+  const out = spawnSync(process.execPath, ["ai-usage-inspector-hook.mjs", "--provider", "antigravity"], { cwd: config, encoding: "utf8" });
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), { direct: true, args: ["--provider", "antigravity"] });
+  fs.rmSync(root, { recursive: true, force: true });
 });

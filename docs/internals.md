@@ -394,6 +394,13 @@ as a JSON decision, so the launcher answers `{}` (anything but `"continue"` lets
 then rescans recently changed conversations. The IDE itself encrypts its conversations and is
 not read.
 
+On Windows agy runs the hook through `cmd /c` with its quotes escaped, so a quoted path reaches
+node literally and fails. agy runs hooks from the hooks.json folder, so the command names
+`record.mjs` relative to it, unquoted (the installer's own layout). If that is impossible (the
+app on another drive), it uses the absolute path, and if that path would need quotes, a small
+launcher `ai-usage-inspector-hook.mjs` is written beside hooks.json and named bare. Uninstall
+removes it.
+
 The generic SQLite plumbing (busy retry, schema check, scan status) is shared in
 [`src/lib/sqlite.mjs`](../src/lib/sqlite.mjs); the VS Code `globalStorage` locator, which
 also covers forks like Cursor, Windsurf and VSCodium, is in
