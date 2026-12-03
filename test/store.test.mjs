@@ -118,7 +118,46 @@ test("store uses unique temps, serializes concurrent upserts, and preserves malf
   }
 });
 
-test("owner-token cleanup does not unlink a replacement lock", async () => {
+// Can a file still held open be deleted and created again at once? On Windows only with the
+// POSIX delete semantics Node 22+ uses; before that the name stays taken until the handle closes.
+function canReplaceOpenFile() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-usage-probe-"));
+  const f = path.join(dir, "p");
+  fs.writeFileSync(f, "a");
+  const fd = fs.openSync(f, "r");
+  try {
+    fs.rmSync(f);
+    fs.writeFileSync(f, "b");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    fs.closeSync(fd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Node < 22 on Windows: a lock file deleted while another process still reads it cannot be
+// created again until that reader closes it, and the open fails with EPERM, not EEXIST.
+test("a lock that is still being deleted is waited for, not an error", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-usage-pending-lock-"));
+  const file = path.join(dir, "guard");
+  const lock = `${file}.lock`;
+  fs.writeFileSync(lock, "previous-owner");
+  const reader = fs.openSync(lock, "r");
+  let closed = false;
+  try {
+    fs.rmSync(lock);
+    const release = setTimeout(() => { fs.closeSync(reader); closed = true; }, 150);
+    assert.equal(await withFileLock(file, () => "acquired"), "acquired");
+    clearTimeout(release);
+  } finally {
+    if (!closed) fs.closeSync(reader);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("owner-token cleanup does not unlink a replacement lock", { skip: !canReplaceOpenFile() && "this platform cannot replace an open file" }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-usage-lock-"));
   const file = path.join(dir, "guard");
   const lock = `${file}.lock`;

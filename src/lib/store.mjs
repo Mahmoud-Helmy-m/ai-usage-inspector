@@ -44,11 +44,15 @@ export async function withFileLock(file, fn) {
         try { fs.closeSync(fd); } catch {}
         fd = null;
       }
-      if (err.code !== "EEXIST") throw err;
+      // On Windows a lock file that another process is deleting (or reading at that moment)
+      // cannot be created until the delete completes. Node < 22 reports that as EPERM, not
+      // EEXIST: the lock is busy, so wait for it like any other holder.
+      const busy = process.platform === "win32" && (err.code === "EPERM" || err.code === "EACCES");
+      if (err.code !== "EEXIST" && !busy) throw err;
 
       // Read owner before considering a steal, then re-read immediately before
       // removal. A replaced lock has a different token and is left untouched.
-      try {
+      if (!busy) try {
         const seen = readToken(lock);
         const age = Date.now() - fs.statSync(lock).mtimeMs;
         if (seen !== null && age > LOCK_STALE_MS && readToken(lock) === seen) {

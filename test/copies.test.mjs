@@ -64,7 +64,9 @@ test("cleanup backs up the exact replacement bytes while holding the store lock"
   let lockedBytes;
   t.after(() => { fs.openSync = open; fs.writeFileSync = write; fs.copyFileSync = copy; });
   fs.openSync = (file, ...args) => {
-    if (file === storeFile(p.sub) + ".lock") {
+    // Taking the lock opens it "wx"; Node 18's readFileSync also comes through here when the
+    // lock's owner token is read back, and that must not tear the store a second time.
+    if (file === storeFile(p.sub) + ".lock" && args[0] === "wx") {
       fs.appendFileSync(storeFile(p.sub), "  {torn line\n");
       lockedBytes = fs.readFileSync(storeFile(p.sub), "utf8");
     }

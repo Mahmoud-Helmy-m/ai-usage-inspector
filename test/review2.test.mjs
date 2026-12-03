@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { cleanUpCopies } from "../src/lib/copies.mjs";
 import { collapseCopies, upsertSession, tombstonePath, addTombstones } from "../src/lib/store.mjs";
 import { ingest, ingestTranscript } from "../src/lib/ingest.mjs";
@@ -13,7 +14,7 @@ import { workspaceFile, HOME } from "../src/lib/paths.mjs";
 import * as claude from "../src/providers/claude/index.mjs";
 import * as codex from "../src/providers/codex/index.mjs";
 
-const root = path.resolve(import.meta.dirname, "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ts = (n) => new Date(Date.UTC(2026, 8, 1, 10, 0, n)).toISOString();
 const row = (s, n = 1, at = 0, first) => ({ provider: "claude", sessionId: s, id: uuid(n), ts: ts(at), usage: { input: 10 }, ...(first === undefined ? {} : { transcriptFirstTs: ts(first) }) });
