@@ -150,6 +150,8 @@ function writeJson(file, obj) {
   fs.writeFileSync(file, JSON.stringify(obj, null, 2) + "\n");
 }
 
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
 function hookCmd(appPath) {
   return `node "${path.join(appPath, "src", "record.mjs")}" --provider ${id}`;
 }
@@ -159,8 +161,11 @@ export function install({ appPath, scope, cwd }) {
   const s = readJsonObject(file);
   // Settings we cannot parse are the user's to fix; writing ours back would lose theirs.
   if (!s) return { file, action: "unreadable" };
-  s.hooks = s.hooks && typeof s.hooks === "object" && !Array.isArray(s.hooks) ? s.hooks : {};
-  s.hooks.Stop = Array.isArray(s.hooks.Stop) ? s.hooks.Stop : [];
+  // Hooks in a shape Claude Code does not use are the user's too: replacing them loses them.
+  if (s.hooks !== undefined && !isPlainObject(s.hooks)) return { file, action: "unexpected" };
+  s.hooks = s.hooks || {};
+  if (s.hooks.Stop !== undefined && !Array.isArray(s.hooks.Stop)) return { file, action: "unexpected" };
+  s.hooks.Stop = s.hooks.Stop || [];
   if (JSON.stringify(s.hooks.Stop).includes(MARKER)) return { file, action: "exists" };
   s.hooks.Stop.push({ hooks: [{ type: "command", command: hookCmd(appPath) }] });
   writeJson(file, s);
@@ -171,12 +176,25 @@ export function uninstall({ scope, cwd }) {
   const file = settingsPath(scope, cwd);
   const s = readJsonObject(file);
   if (!s) return { file, removed: 0, action: "unreadable" };
-  if (!s.hooks || !Array.isArray(s.hooks.Stop)) return { file, removed: 0 };
-  const before = s.hooks.Stop.length;
-  s.hooks.Stop = s.hooks.Stop.filter(
-    (g) => !JSON.stringify(g).includes(MARKER) && !JSON.stringify(g).includes(LEGACY_MARKER),
-  );
-  const removed = before - s.hooks.Stop.length;
+  if (!isPlainObject(s.hooks) || !Array.isArray(s.hooks.Stop)) return { file, removed: 0 };
+  // Remove our command only: a group may also hold a command the user put beside it.
+  const ours = (h) => {
+    const text = JSON.stringify(h);
+    return text.includes(MARKER) || text.includes(LEGACY_MARKER);
+  };
+  let removed = 0;
+  const kept = [];
+  for (const g of s.hooks.Stop) {
+    if (g && Array.isArray(g.hooks)) {
+      const rest = g.hooks.filter((h) => !ours(h));
+      const n = g.hooks.length - rest.length;
+      removed += n;
+      if (!n) kept.push(g);
+      else if (rest.length) kept.push({ ...g, hooks: rest });
+    } else if (ours(g)) removed++;
+    else kept.push(g);
+  }
+  s.hooks.Stop = kept;
   if (s.hooks.Stop.length === 0) delete s.hooks.Stop;
   if (s.hooks && Object.keys(s.hooks).length === 0) delete s.hooks;
   if (removed) writeJson(file, s);

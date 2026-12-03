@@ -399,7 +399,12 @@ node literally and fails. agy runs hooks from the hooks.json folder, so the comm
 `record.mjs` relative to it, unquoted (the installer's own layout). If that is impossible (the
 app on another drive), it uses the absolute path, and if that path would need quotes, a small
 launcher `ai-usage-inspector-hook.mjs` is written beside hooks.json and named bare. Uninstall
-removes it.
+removes it. `!` counts as needing quotes (cmd's delayed expansion). A home on a network share
+(`\\server\share`) gets absolute paths, because cmd cannot start there; one that also needs
+quoting cannot be run.
+
+Installers never rewrite a settings or hooks file they cannot parse, or whose hooks are not in
+the shape the agent uses (`src/lib/jsonfile.mjs`); a byte-order mark is stripped first.
 
 The generic SQLite plumbing (busy retry, schema check, scan status) is shared in
 [`src/lib/sqlite.mjs`](../src/lib/sqlite.mjs); the VS Code `globalStorage` locator, which

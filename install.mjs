@@ -212,6 +212,8 @@ function installProvider(p) {
     const r = p.install({ appPath: APP, scope, cwd: process.cwd() });
     if (r.action === "unreadable") {
       fail(`${p.displayName}: ${r.file} is not valid JSON — fix it, then run the installer again (hook NOT installed)`);
+    } else if (r.action === "unexpected") {
+      fail(`${p.displayName}: ${r.file} holds hooks in a shape it does not expect — left as it is (hook NOT installed)`);
     } else if (r.action === "unsupported-node") {
       fail(`${p.displayName}: needs Node >= 22.5 for node:sqlite (you have ${r.node}) — hook NOT installed`);
     } else if (r.action === "scan-only") {

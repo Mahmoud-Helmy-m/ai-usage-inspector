@@ -99,3 +99,52 @@ test("codex and agy installs read a hooks.json with a BOM", { skip: !nodeSupport
   fs.rmSync(cx);
   fs.rmSync(gf);
 });
+
+// Review of 2.13.0: shapes the installers did not expect were replaced, and uninstall took a
+// user's command along with ours when both sat in one Stop group.
+test("claude install: hooks in an unexpected shape are left alone", () => {
+  const file = path.join(home(), ".claude", "settings.json");
+  for (const text of ['{"hooks":[{"command":"guard"}]}', '{"hooks":{"Stop":{"command":"guard"}}}', '{"hooks":"x"}']) {
+    write(file, text);
+    assert.equal(claude.install({ appPath: "/home/x/.ai-usage-inspector/app" }).action, "unexpected", text);
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+  }
+  fs.rmSync(file);
+});
+
+test("claude uninstall: a user's command in our Stop group is kept", () => {
+  const file = path.join(home(), ".claude", "settings.json");
+  const ourCmd = 'node "/home/x/.ai-usage-inspector/app/src/record.mjs" --provider claude';
+  write(file, JSON.stringify({ hooks: { Stop: [
+    { matcher: "", hooks: [{ type: "command", command: ourCmd }, { type: "command", command: "guard" }] },
+    { hooks: [{ type: "command", command: ourCmd }] },
+    { hooks: [{ type: "command", command: "other" }] },
+  ] } }));
+  assert.equal(claude.uninstall({}).removed, 2);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).hooks.Stop, [
+    { matcher: "", hooks: [{ type: "command", command: "guard" }] },
+    { hooks: [{ type: "command", command: "other" }] },
+  ]);
+  fs.rmSync(file);
+});
+
+test("cursor install: hooks in an unexpected shape are left alone", { skip: !nodeSupported() }, () => {
+  const file = path.join(home(), ".cursor", "hooks.json");
+  for (const text of ['{"version":1,"hooks":[]}', '{"version":1,"hooks":{"stop":{"command":"x"}}}']) {
+    write(file, text);
+    assert.equal(cursor.install({ appPath: "/app/.ai-usage-inspector/app" }).action, "unexpected", text);
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+  }
+  fs.rmSync(file);
+});
+
+test("agy hook on Windows: a home on a network share uses absolute paths; `!` needs the launcher", () => {
+  const hooks = String.raw`\\server\share\home\.gemini\config\hooks.json`;
+  assert.equal(agy.hookCmd(String.raw`\\server\share\home\.ai-usage-inspector\app`, hooks, "win32"),
+    "node //server/share/home/.ai-usage-inspector/app/src/record.mjs --provider antigravity");
+  assert.equal(agy.hookCmd(String.raw`D:\My Apps\app`, hooks, "win32"),
+    "node //server/share/home/.gemini/config/ai-usage-inspector-hook.mjs --provider antigravity",
+    "the launcher named in full, since cmd starts outside the share");
+  assert.equal(agy.hookCmd(String.raw`D:\apps!NAME!\app`, String.raw`C:\Users\jane\.gemini\config\hooks.json`, "win32"),
+    "node ai-usage-inspector-hook.mjs --provider antigravity");
+});

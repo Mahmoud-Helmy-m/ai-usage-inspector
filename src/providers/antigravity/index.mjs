@@ -92,14 +92,23 @@ const readHooks = readJsonObject;
  *   - otherwise a small launcher written beside hooks.json (SHIM), which agy names bare.
  */
 const SHIM = "ai-usage-inspector-hook.mjs";
-const UNQUOTABLE = /[\s"&|<>^%]/;
+// What cmd would split on or expand (`!` under delayed expansion) unless quoted.
+const UNQUOTABLE = /[\s"&|<>^%!]/;
 export function hookCmd(appPath, hooksPath = hooksFile(), platform = process.platform) {
   const record = (platform === "win32" ? path.win32 : path.posix).join(appPath, "src", "record.mjs");
   if (platform === "win32") {
-    const rel = path.win32.relative(path.win32.dirname(hooksPath), record).replace(/\\/g, "/");
-    if (rel && !UNQUOTABLE.test(rel) && !path.win32.isAbsolute(rel)) return `node ${rel} --provider ${id}`;
-    const abs = record.replace(/\\/g, "/");
-    return UNQUOTABLE.test(abs) ? `node ${SHIM} --provider ${id}` : `node ${abs} --provider ${id}`;
+    const dir = path.win32.dirname(hooksPath);
+    const slashes = (p) => p.replace(/\\/g, "/");
+    // cmd cannot start in a network share (\\server\share): it starts in the Windows folder
+    // instead, so a home there needs absolute paths. (One that also needs quoting cannot work.)
+    const share = /^[\\/]{2}/.test(dir);
+    if (!share) {
+      const rel = slashes(path.win32.relative(dir, record));
+      if (rel && !UNQUOTABLE.test(rel) && !path.win32.isAbsolute(rel)) return `node ${rel} --provider ${id}`;
+    }
+    const abs = slashes(record);
+    if (!UNQUOTABLE.test(abs)) return `node ${abs} --provider ${id}`;
+    return `node ${share ? slashes(path.win32.join(dir, SHIM)) : SHIM} --provider ${id}`;
   }
   return `node "${record}" --provider ${id}`;
 }

@@ -140,9 +140,16 @@ export function install({ appPath }) {
   const s = readJsonObject(HOOKS_FILE);
   // A hooks.json we cannot parse is the user's to fix; writing ours back would lose theirs.
   if (!s) return { file: HOOKS_FILE, action: "unreadable" };
+  // Hooks in a shape Cursor does not use are the user's too: replacing them loses them, and a
+  // property set on an array is never written.
+  const plain = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  if (s.hooks !== undefined && !plain(s.hooks)) return { file: HOOKS_FILE, action: "unexpected" };
+  if (s.hooks && s.hooks.stop !== undefined && !Array.isArray(s.hooks.stop)) {
+    return { file: HOOKS_FILE, action: "unexpected" };
+  }
   if (typeof s.version !== "number") s.version = 1;
-  s.hooks = s.hooks && typeof s.hooks === "object" ? s.hooks : {};
-  s.hooks.stop = Array.isArray(s.hooks.stop) ? s.hooks.stop : [];
+  s.hooks = s.hooks || {};
+  s.hooks.stop = s.hooks.stop || [];
   const exists = s.hooks.stop.some(
     (h) => h && typeof h.command === "string" && h.command.includes(MARKER),
   );
